@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: baron-pit-drmundo-1v1
+    name: drmundo
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
