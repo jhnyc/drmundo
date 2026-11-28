@@ -17,6 +17,7 @@ import {
 } from './scene.js';
 
 const _pelvisWorld = new THREE.Vector3();
+const _castOriginFallback = new THREE.Vector3();
 
 const sharedShadowGeo = new THREE.CircleGeometry(52, 24);
 sharedShadowGeo.rotateX(-Math.PI / 2);
@@ -144,6 +145,7 @@ export class ChampionRig {
   public config: ChampionConfig;
   public model: THREE.Group | null = null;
   public pelvisNode: THREE.Object3D | null = null;
+  public castOriginNode: THREE.Object3D | null = null;
   public mixer: THREE.AnimationMixer | null = null;
   public clips = new Map<string, THREE.AnimationClip>();
   public activeAction: THREE.AnimationAction | null = null;
@@ -192,6 +194,7 @@ export class ChampionRig {
     this.activeAction = null;
     this.currentAnimKey = '';
     this.pelvisNode = null;
+    this.castOriginNode = null;
     this.castHiddenMesh = null;
     for (const mat of this.bodyMaterials) {
       mat.dispose();
@@ -232,6 +235,9 @@ export class ChampionRig {
         this.pelvisNode = node;
         break;
       }
+    }
+    if (modelCfg.castOriginBone) {
+      this.castOriginNode = this.model.getObjectByName(modelCfg.castOriginBone) || null;
     }
 
     const hideCfg = modelCfg.castMeshHide;
@@ -298,6 +304,16 @@ export class ChampionRig {
     }
     nextAction.play();
     this.activeAction = nextAction;
+  }
+
+  public getCastOriginWorldPos(out: THREE.Vector3): THREE.Vector3 {
+    if (this.castOriginNode) {
+      this.castOriginNode.updateWorldMatrix(true, false);
+      this.castOriginNode.getWorldPosition(out);
+      out.y = Math.max(40, out.y);
+      return out;
+    }
+    return out.set(this.root.position.x, 95, this.root.position.z);
   }
 
   public triggerCastVisual(): void {

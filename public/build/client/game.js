@@ -209,6 +209,8 @@ window.addEventListener('keydown', (e) => {
     }
     const key = e.key.toLowerCase();
     if (key === 'q') {
+        if (e.repeat)
+            return;
         if (e.shiftKey) {
             state.showSkillshotIndicator = true;
         }

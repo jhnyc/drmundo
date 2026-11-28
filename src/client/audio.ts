@@ -60,6 +60,7 @@ export class GameAudioEngine {
         champ.audio.tauntVo,
         champ.audio.qCastSfx,
         champ.audio.qCastVo,
+        champ.audio.qSplitSfx,
         champ.audio.qHitSfx,
         champ.audio.qMissSfx,
         champ.audio.zoneSpawnSfx,
@@ -225,6 +226,13 @@ export class GameAudioEngine {
       if (Math.random() < chance) {
         this.playSample(this.pickRandom(champ.audio.qCastVo), 0.65);
       }
+    }
+  }
+
+  public playAbilitySplit(championId?: ChampionId): void {
+    const champ = getChampionConfig(championId);
+    if (champ.audio.qSplitSfx && champ.audio.qSplitSfx.length > 0) {
+      this.playSample(this.pickRandom(champ.audio.qSplitSfx), champ.audio.qSplitSfxVolume ?? 1.0);
     }
   }
 

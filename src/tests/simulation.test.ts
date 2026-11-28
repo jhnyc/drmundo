@@ -178,3 +178,123 @@ test("Bot AI actively dodges out of Rupture ground zone in Cho'Gath mirror", () 
   const distFromZone = Math.hypot(bot.x - startX, bot.z - startZ);
   assert.ok(distFromZone > 100, `Bot should move away from Rupture (moved ${distFromZone.toFixed(1)})`);
 });
+
+test("Vel'Koz Q Plasma Fission supports buffered Q2 recast, 90° split, off-axis hit, max-range split, and bot recast", () => {
+  const room = createMirrorRoom('velkoz');
+  const p0 = room.players[0]!;
+  const p1 = room.players[1]!;
+  const velkoz = getChampionConfig('velkoz');
+
+  assert.equal(velkoz.q.archetype, 'split_projectile');
+  if (velkoz.q.archetype !== 'split_projectile') return;
+
+  // Position p1 off-axis so primary bolt along +X misses p1, but perpendicular split hits p1
+  p0.x = -200;
+  p0.z = -200;
+  p0.targetX = -200;
+  p0.targetZ = -200;
+  p1.x = 200;
+  p1.z = 120;
+  p1.targetX = 200;
+  p1.targetZ = 120;
+
+  castPrimaryAbility(room, p0, 200, -200); // aim straight along +X
+  assert.equal(p0.stats.abilitiesCast, 1);
+
+  for (let i = 0; i < 18; i++) {
+    stepRoomSimulation(room, DT);
+  }
+  assert.equal(room.projectiles.length, 1, 'Primary plasma bolt should be in flight');
+  assert.equal(room.projectiles[0].kind, 'primary');
+
+  const snapActive = buildStateSnapshot(room);
+  if (snapActive.type === 'state_snapshot') {
+    assert.equal(snapActive.players[0]?.qRecastActive, true);
+    assert.equal(snapActive.projectiles[0]?.kind, 'primary');
+  }
+
+  // Early Q2 recast during 0.25s lockout buffers split
+  castPrimaryAbility(room, p0, 200, -200);
+  assert.equal(room.projectiles[0].queuedSplit, true);
+
+  for (let i = 0; i < 18; i++) {
+    stepRoomSimulation(room, DT);
+  }
+  const splitEv = room.events.find((e) => e.type === 'q_split');
+  assert.ok(splitEv && splitEv.type === 'q_split', 'Primary bolt should split after recastDelay');
+  assert.equal(splitEv.splitProjIds.length, 2);
+
+  // Step until perpendicular split bolt hits off-axis p1
+  for (let i = 0; i < 30; i++) {
+    stepRoomSimulation(room, DT);
+  }
+  const hitEv = room.events.find((e) => e.type === 'q_hit');
+  assert.ok(hitEv && hitEv.type === 'q_hit', 'Split bolt should hit off-axis opponent');
+  assert.equal(hitEv.attackerChampionId, 'velkoz');
+  assert.ok(p1.slowTimer > 1.0, 'VelKoz Q should apply 70% slow');
+
+  // Verify max-range auto-split
+  const room2 = createMirrorRoom('velkoz');
+  const q0 = room2.players[0]!;
+  const q1 = room2.players[1]!;
+  q0.x = -350;
+  q0.z = -350;
+  q0.targetX = -350;
+  q0.targetZ = -350;
+  q1.x = 500;
+  q1.z = 500;
+  q1.targetX = 500;
+  q1.targetZ = 500;
+  castPrimaryAbility(room2, q0, -350, 500);
+  for (let i = 0; i < 75; i++) {
+    stepRoomSimulation(room2, DT);
+    if (room2.events.some((e) => e.type === 'q_split')) break;
+  }
+  assert.equal(
+    room2.events.some((e) => e.type === 'q_split'),
+    true,
+    'Primary bolt must auto-split at max range'
+  );
+
+  // Verify Bot AI executes Q2 geometry recast when bolt crosses opponent perpendicular plane
+  const botRoom = createMirrorRoom('velkoz', true);
+  const bot = botRoom.players[1]!;
+  const opp = botRoom.players[0]!;
+  opp.x = -300;
+  opp.z = 120;
+  opp.targetX = -300;
+  opp.targetZ = 120;
+  botRoom.projectiles.push({
+    id: 777,
+    ownerSlot: 1,
+    championId: 'velkoz',
+    kind: 'primary',
+    canSplit: true,
+    age: 0.3,
+    recastDelay: 0.25,
+    queuedSplit: false,
+    splitRange: 1100,
+    splitSpeed: 2100,
+    splitRadius: 45,
+    x: -300,
+    z: -120,
+    startX: 200,
+    startZ: -120,
+    dirX: -1,
+    dirZ: 0,
+    speed: 1300,
+    maxRange: 1100,
+    radius: 50,
+    damageFlatMin: 275,
+    damagePercentCurrentHp: 0.1,
+    slowPercent: 0.7,
+    slowDuration: 1.6,
+    refundOnHit: 0
+  });
+  stepRoomSimulation(botRoom, DT);
+  assert.equal(
+    botRoom.events.some((e) => e.type === 'q_split'),
+    true,
+    'VelKoz bot should snap-split Q2 on perpendicular alignment'
+  );
+});

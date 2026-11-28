@@ -45,9 +45,23 @@ function buildGameplayConfig() {
         castTime: q.castTime,
         ...(q.archetype === 'delayed_ground_aoe' ? { delay: q.delay } : {}),
         range: q.range,
-        ...(q.archetype === 'linear_projectile' ? { speed: q.speed } : {}),
+        ...(q.archetype === 'linear_projectile' || q.archetype === 'split_projectile'
+          ? { speed: q.speed }
+          : {}),
         radius: q.radius,
-        ...(q.archetype === 'linear_projectile' ? { spawnOffset: q.spawnOffset } : {}),
+        ...(q.archetype === 'linear_projectile' || q.archetype === 'split_projectile'
+          ? { spawnOffset: q.spawnOffset }
+          : {}),
+        ...(q.archetype === 'split_projectile'
+          ? {
+              recastDelay: q.recastDelay,
+              split: {
+                range: q.split.range,
+                speed: q.split.speed,
+                radius: q.split.radius
+              }
+            }
+          : {}),
         damage: {
           flatMin: q.damage.flatMin,
           percentCurrentHp: q.damage.percentCurrentHp

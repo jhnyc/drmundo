@@ -25,6 +25,7 @@ export interface ChampionModelConfig {
   clips: Record<AnimKey, ChampionClipConfig>;
   /** How long q_cast animation locks before transitioning back to idle/run. */
   castAnimDuration?: number;
+  castOriginBone?: string;
   castMeshHide?: CastMeshHideConfig;
 }
 
@@ -47,6 +48,31 @@ export type ProjectileVisualConfig =
       coreColorHex: number;
       glowColorHex: number;
     };
+
+export interface PlasmaProjectileVisualConfig {
+  kind: 'void_plasma';
+  primaryColorHex: number;
+  coreColorHex: number;
+  enemyColorHex: number;
+  ballTextureUrl: string;
+  coreCenterTextureUrl: string;
+  coreGlowTextureUrl: string;
+  coreRingTextureUrl: string;
+  trailTextureUrl: string;
+  lightningTextureUrl: string;
+  ringTextureUrl: string;
+  ringRedTextureUrl: string;
+  implodeCircleTextureUrl: string;
+  implodeDotsTextureUrl: string;
+  splitExplosionTextureUrl: string;
+  splitSparkTextureUrl: string;
+  hitTextureUrl: string;
+  voidGlowTextureUrl: string;
+  tentaclesTextureUrl: string;
+  telegraphTextureUrl: string;
+  windupTextureUrl: string;
+  starTrailTextureUrl: string;
+}
 
 export interface GroundZoneVisualConfig {
   kind: 'void_rupture';
@@ -131,7 +157,46 @@ export type DelayedGroundAoeQConfig = {
   };
 };
 
-export type QAbilityConfig = LinearProjectileQConfig | DelayedGroundAoeQConfig;
+export type SplitProjectileQConfig = {
+  archetype: 'split_projectile';
+  name: string;
+  description: string;
+  costLabel: string;
+  hpCost: number;
+  refundOnHit: number;
+  cooldown: number;
+  castTime: number;
+  range: number;
+  speed: number;
+  radius: number;
+  spawnOffset: number;
+  recastDelay: number;
+  split: {
+    range: number;
+    speed: number;
+    radius: number;
+  };
+  damage: QAbilityDamageConfig;
+  slow?: QAbilitySlowConfig;
+  indicator: {
+    shape: 't_split';
+    width: number;
+    range: number;
+    splitWidth: number;
+    splitRange: number;
+    colorHex: number;
+  };
+  projectileVisual: PlasmaProjectileVisualConfig;
+  vfx: {
+    hitColorHex: number;
+    missColorHex: number;
+  };
+};
+
+export type QAbilityConfig =
+  | LinearProjectileQConfig
+  | DelayedGroundAoeQConfig
+  | SplitProjectileQConfig;
 
 export interface ChampionAudioConfig {
   chooseVo?: readonly string[];
@@ -140,6 +205,8 @@ export interface ChampionAudioConfig {
   qCastVo?: readonly string[];
   qCastVoChance?: number;
   qCastSfxVolume?: number;
+  qSplitSfx?: readonly string[];
+  qSplitSfxVolume?: number;
   qHitSfx?: readonly string[];
   qHitSfxVolume?: number;
   qMissSfx?: readonly string[];
@@ -183,6 +250,7 @@ export interface ChampionConfig {
       square: string;
       passive: string;
       q: string;
+      q2?: string;
       w: string;
       e: string;
       r: string;

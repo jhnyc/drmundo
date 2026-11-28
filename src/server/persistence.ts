@@ -110,7 +110,19 @@ export class RoomPersistence {
           clients: [],
           events: [],
           players,
-          projectiles: Array.isArray(saved.projectiles) ? saved.projectiles : [],
+          projectiles: Array.isArray(saved.projectiles)
+            ? saved.projectiles.map((pr) => ({
+                ...pr,
+                kind: pr.kind ?? 'primary',
+                canSplit: pr.canSplit ?? false,
+                age: pr.age ?? 0,
+                recastDelay: pr.recastDelay ?? 0,
+                queuedSplit: pr.queuedSplit ?? false,
+                splitRange: pr.splitRange ?? 0,
+                splitSpeed: pr.splitSpeed ?? 0,
+                splitRadius: pr.splitRadius ?? 0
+              }))
+            : [],
           groundZones: Array.isArray(saved.groundZones) ? saved.groundZones : [],
           restoredAt: now
         });

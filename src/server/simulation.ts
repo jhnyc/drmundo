@@ -8,7 +8,7 @@ import type {
   ProjectileSnapshot,
   ServerToClientMessage
 } from '../shared/types.js';
-import { clampToBaronPitHalf } from './actions.js';
+import { clampToBaronPitHalf, splitPrimaryProjectile } from './actions.js';
 import { updateBotAI } from './bot.js';
 import type { GameRoom, ServerPlayerState } from './types.js';
 
@@ -25,14 +25,23 @@ function releasePendingCast(room: GameRoom, player: ServerPlayerState): void {
   const champ = getChampionConfig(player.championId);
   const q = champ.q;
 
-  if (q.archetype === 'linear_projectile') {
+  if (q.archetype === 'linear_projectile' || q.archetype === 'split_projectile') {
     const projId = ++room.nextProjId;
     const spawnX = player.x + dirX * q.spawnOffset;
     const spawnZ = player.z + dirZ * q.spawnOffset;
+    const isSplit = q.archetype === 'split_projectile';
     room.projectiles.push({
       id: projId,
       ownerSlot: player.slot,
       championId: player.championId,
+      kind: 'primary',
+      canSplit: isSplit,
+      age: 0,
+      recastDelay: isSplit ? q.recastDelay : 0,
+      queuedSplit: false,
+      splitRange: isSplit ? q.split.range : 0,
+      splitSpeed: isSplit ? q.split.speed : 0,
+      splitRadius: isSplit ? q.split.radius : 0,
       x: spawnX,
       z: spawnZ,
       startX: spawnX,
@@ -254,19 +263,29 @@ function stepPlayers(room: GameRoom, dt: number): void {
 function stepProjectiles(room: GameRoom, dt: number, onGameOver?: (room: GameRoom) => void): void {
   for (let i = room.projectiles.length - 1; i >= 0; i--) {
     const proj = room.projectiles[i];
+    proj.age += dt;
+    if (proj.canSplit && proj.queuedSplit && proj.age >= proj.recastDelay) {
+      splitPrimaryProjectile(room, i);
+      continue;
+    }
+
     proj.x += proj.dirX * proj.speed * dt;
     proj.z += proj.dirZ * proj.speed * dt;
 
     const targetSlot = 1 - proj.ownerSlot;
     const target = room.players[targetSlot];
 
-    if (target && target.alive) {
+    if (target && target.alive && proj.excludeVictimSlot !== targetSlot) {
       const targetChamp = getChampionConfig(target.championId);
       const hitDx = target.x - proj.x;
       const hitDz = target.z - proj.z;
       const hitRadius = targetChamp.stats.hitboxRadius + proj.radius;
       if (hitDx * hitDx + hitDz * hitDz <= hitRadius * hitRadius) {
-        room.projectiles.splice(i, 1);
+        if (proj.canSplit) {
+          splitPrimaryProjectile(room, i, targetSlot);
+        } else {
+          room.projectiles.splice(i, 1);
+        }
         applyHitAndCheckRoundEnd(
           room,
           {
@@ -294,15 +313,19 @@ function stepProjectiles(room: GameRoom, dt: number, onGameOver?: (room: GameRoo
       travDx * travDx + travDz * travDz >= proj.maxRange * proj.maxRange ||
       distCenterSq >= maxEdge * maxEdge
     ) {
-      room.events.push({
-        type: 'q_miss',
-        projId: proj.id,
-        attackerSlot: proj.ownerSlot,
-        attackerChampionId: proj.championId,
-        x: proj.x,
-        z: proj.z
-      });
-      room.projectiles.splice(i, 1);
+      if (proj.canSplit) {
+        splitPrimaryProjectile(room, i);
+      } else {
+        room.events.push({
+          type: 'q_miss',
+          projId: proj.id,
+          attackerSlot: proj.ownerSlot,
+          attackerChampionId: proj.championId,
+          x: proj.x,
+          z: proj.z
+        });
+        room.projectiles.splice(i, 1);
+      }
     }
   }
 }
@@ -390,7 +413,10 @@ export function stepRoomSimulation(
   stepGroundZones(room, dt, onGameOver);
 }
 
-export function serializePlayerSnapshot(p: ServerPlayerState | null): PlayerSnapshot | null {
+export function serializePlayerSnapshot(
+  p: ServerPlayerState | null,
+  qRecastActive = false
+): PlayerSnapshot | null {
   if (!p) return null;
   return {
     slot: p.slot,
@@ -407,6 +433,7 @@ export function serializePlayerSnapshot(p: ServerPlayerState | null): PlayerSnap
     anim: p.anim,
     qCd: Math.round(p.qCd * 100) / 100,
     maxQCd: p.maxQCd,
+    qRecastActive,
     spellCd: [Math.round(p.spellCd[0] * 100) / 100, Math.round(p.spellCd[1] * 100) / 100],
     maxSpellCd: p.maxSpellCd,
     spells: p.spells,
@@ -426,6 +453,7 @@ export function buildStateSnapshot(room: GameRoom): ServerToClientMessage {
     id: pr.id,
     ownerSlot: pr.ownerSlot,
     championId: pr.championId,
+    kind: pr.kind,
     x: Math.round(pr.x * 10) / 10,
     z: Math.round(pr.z * 10) / 10,
     dirX: Math.round(pr.dirX * 1000) / 1000,
@@ -445,14 +473,17 @@ export function buildStateSnapshot(room: GameRoom): ServerToClientMessage {
     duration: zn.duration
   }));
 
+  const p0Recast = room.projectiles.some((pr) => pr.ownerSlot === 0 && pr.canSplit);
+  const p1Recast = room.projectiles.some((pr) => pr.ownerSlot === 1 && pr.canSplit);
+
   return {
     type: 'state_snapshot',
     state: room.state,
     round: room.round,
     countdownTimer: Math.max(0, room.countdownTimer || 0),
     players: [
-      serializePlayerSnapshot(room.players[0]),
-      serializePlayerSnapshot(room.players[1])
+      serializePlayerSnapshot(room.players[0], p0Recast),
+      serializePlayerSnapshot(room.players[1], p1Recast)
     ],
     projectiles,
     groundZones,

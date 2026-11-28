@@ -374,7 +374,20 @@ export function updateInGameHud(): void {
   }
   setTextIfChanged('hpText', dom.hpText, `${Math.round(me.hp)} / ${me.maxHp}`);
 
-  if (me.qCd > 0) {
+  const qRecastIcon = myChamp.hud.icons.q2;
+  const isRecastActive = Boolean(me.qRecastActive && qRecastIcon);
+  const desiredQSrc = isRecastActive ? qRecastIcon! : myChamp.hud.icons.q;
+  if (hudPrev.imgQSrc !== desiredQSrc) {
+    dom.imgQ.src = desiredQSrc;
+    hudPrev.imgQSrc = desiredQSrc;
+  }
+  const recastFlag = isRecastActive ? '1' : '0';
+  if (hudPrev.qRecast !== recastFlag) {
+    dom.slotQ.classList.toggle('recast-active', isRecastActive);
+    hudPrev.qRecast = recastFlag;
+  }
+
+  if (me.qCd > 0 && !isRecastActive) {
     if (hudPrev.cdQVis !== '1') {
       dom.cdQ.classList.remove('hidden');
       hudPrev.cdQVis = '1';

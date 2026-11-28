@@ -17,18 +17,19 @@ export function updateBotAI(
   const botChamp = getChampionConfig(bot.championId);
   const oppChamp = getChampionConfig(opponent.championId);
 
-  // 1. Check incoming projectiles -> dodge perpendicular
+  // 1. Check incoming projectiles -> dodge perpendicular (pick closest threat)
   let dangerProj: ServerProjectile | null = null;
+  let bestForwardDot = Infinity;
   for (const proj of room.projectiles) {
     if (proj.ownerSlot !== bot.slot) {
       const toBotX = bot.x - proj.x;
       const toBotZ = bot.z - proj.z;
       const forwardDot = toBotX * proj.dirX + toBotZ * proj.dirZ;
-      if (forwardDot > -40 && forwardDot < 700) {
+      if (forwardDot > -40 && forwardDot < 700 && forwardDot < bestForwardDot) {
         const perpDist = Math.abs(toBotX * -proj.dirZ + toBotZ * proj.dirX);
         if (perpDist < botChamp.stats.hitboxRadius + proj.radius + 85) {
           dangerProj = proj;
-          break;
+          bestForwardDot = forwardDot;
         }
       }
     }
@@ -103,6 +104,24 @@ export function updateBotAI(
     useSummonerSpell(room, bot, ghostIdx, bot.x, bot.z);
   }
 
+  // 2.5 Vel'Koz Q2 geometry recast: snap-split when bolt crosses opponent's perpendicular plane
+  for (const proj of room.projectiles) {
+    if (proj.ownerSlot === bot.slot && proj.canSplit && !proj.queuedSplit && proj.age >= proj.recastDelay) {
+      const toOppX = opponent.x - proj.x;
+      const toOppZ = opponent.z - proj.z;
+      const forwardDot = toOppX * proj.dirX + toOppZ * proj.dirZ;
+      const perpDist = Math.abs(toOppX * -proj.dirZ + toOppZ * proj.dirX);
+      if (
+        Math.abs(forwardDot) <= 62 &&
+        perpDist > oppChamp.stats.hitboxRadius + proj.radius * 0.75 &&
+        perpDist < proj.splitRange - 40
+      ) {
+        castPrimaryAbility(room, bot, opponent.x, opponent.z);
+        break;
+      }
+    }
+  }
+
   if (bot.qCd <= 0 && bot.castTimer <= 0 && bot.knockupTimer <= 0 && ai.qThinkCooldown <= 0) {
     const q = botChamp.q;
     const dxOpp = opponent.x - bot.x;
@@ -119,15 +138,26 @@ export function updateBotAI(
       let aimX = opponent.x;
       let aimZ = opponent.z;
 
-      if (q.archetype === 'linear_projectile') {
+      if (q.archetype === 'linear_projectile' || q.archetype === 'split_projectile') {
         const travelTime = dist / q.speed;
         if (oppMoveDist > 15) {
           const leadFactor = 0.65 + Math.random() * 0.35;
           aimX += (oppDx / oppMoveDist) * oppChamp.stats.baseMoveSpeed * travelTime * leadFactor;
           aimZ += (oppDz / oppMoveDist) * oppChamp.stats.baseMoveSpeed * travelTime * leadFactor;
         }
-        aimX += (Math.random() - 0.5) * 55;
-        aimZ += (Math.random() - 0.5) * 55;
+        if (q.archetype === 'split_projectile' && Math.random() < 0.45) {
+          const sign = Math.random() < 0.5 ? -1 : 1;
+          const offsetAngle = sign * (0.45 + Math.random() * 0.3);
+          const relX = aimX - bot.x;
+          const relZ = aimZ - bot.z;
+          const cosA = Math.cos(offsetAngle);
+          const sinA = Math.sin(offsetAngle);
+          aimX = bot.x + relX * cosA - relZ * sinA;
+          aimZ = bot.z + relX * sinA + relZ * cosA;
+        } else {
+          aimX += (Math.random() - 0.5) * 55;
+          aimZ += (Math.random() - 0.5) * 55;
+        }
       } else {
         const leadTime = q.castTime + q.delay;
         if (oppMoveDist > 15) {

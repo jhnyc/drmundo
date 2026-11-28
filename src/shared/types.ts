@@ -1,4 +1,4 @@
-export type ChampionId = 'drmundo' | 'chogath';
+export type ChampionId = 'drmundo' | 'chogath' | 'velkoz';
 
 export type SummonerSpellId = 'flash' | 'heal' | 'ghost';
 
@@ -82,6 +82,7 @@ export interface PlayerSnapshot {
   anim: AnimKey;
   qCd: number;
   maxQCd: number;
+  qRecastActive?: boolean;
   spellCd: [number, number];
   maxSpellCd: [number, number];
   spells: [SummonerSpellId, SummonerSpellId];
@@ -99,6 +100,7 @@ export interface ProjectileSnapshot {
   id: number;
   ownerSlot: number;
   championId: ChampionId;
+  kind?: 'primary' | 'split';
   x: number;
   z: number;
   dirX: number;
@@ -137,6 +139,17 @@ export type GameEvent =
       slot: number;
       championId: ChampionId;
       projId: number;
+      x: number;
+      z: number;
+      dirX: number;
+      dirZ: number;
+    }
+  | {
+      type: 'q_split';
+      projId: number;
+      splitProjIds: [number, number];
+      slot: number;
+      championId: ChampionId;
       x: number;
       z: number;
       dirX: number;

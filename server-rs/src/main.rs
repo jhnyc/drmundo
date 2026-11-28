@@ -817,7 +817,15 @@ fn handle_ws_message(
             let p_opt = if slot == 0 { p0.as_mut() } else { p1.as_mut() };
             if let Some(p) = p_opt {
                 if p.alive {
-                    cast_primary_ability(&state.cfg, p, &mut room.events, tx_val, tz_val);
+                    cast_primary_ability(
+                        &state.cfg,
+                        p,
+                        &mut room.projectiles,
+                        &mut room.next_proj_id,
+                        &mut room.events,
+                        tx_val,
+                        tz_val,
+                    );
                 }
             }
         }
@@ -1335,7 +1343,15 @@ mod tests {
         };
         {
             let [p0, _] = &mut room.players;
-            cast_primary_ability(&cfg, p0.as_mut().unwrap(), &mut room.events, p1x, p1z);
+            cast_primary_ability(
+                &cfg,
+                p0.as_mut().unwrap(),
+                &mut room.projectiles,
+                &mut room.next_proj_id,
+                &mut room.events,
+                p1x,
+                p1z,
+            );
         }
         assert_eq!(room.players[0].as_ref().unwrap().stats.abilities_cast, 1);
 
@@ -1358,7 +1374,15 @@ mod tests {
             let p0_mut = p0.as_mut().unwrap();
             p0_mut.q_cd = 0.0;
             p0_mut.cast_timer = 0.0;
-            cast_primary_ability(&cfg, p0_mut, &mut room.events, p1x, p1z);
+            cast_primary_ability(
+                &cfg,
+                p0_mut,
+                &mut room.projectiles,
+                &mut room.next_proj_id,
+                &mut room.events,
+                p1x,
+                p1z,
+            );
         }
         for _ in 0..120 {
             step_room_simulation(&cfg, &mut room, dt, |_| {});
@@ -1379,7 +1403,15 @@ mod tests {
         };
         {
             let [p0, _] = &mut room.players;
-            cast_primary_ability(&cfg, p0.as_mut().unwrap(), &mut room.events, p1x, p1z);
+            cast_primary_ability(
+                &cfg,
+                p0.as_mut().unwrap(),
+                &mut room.projectiles,
+                &mut room.next_proj_id,
+                &mut room.events,
+                p1x,
+                p1z,
+            );
         }
         for _ in 0..18 {
             step_room_simulation(&cfg, &mut room, dt, |_| {});
@@ -1398,7 +1430,15 @@ mod tests {
             p0.q_cd = 0.0;
             p0.cast_timer = 0.0;
             room.events.clear();
-            cast_primary_ability(&cfg, p0, &mut room.events, p0x + 5000.0, p0z);
+            cast_primary_ability(
+                &cfg,
+                p0,
+                &mut room.projectiles,
+                &mut room.next_proj_id,
+                &mut room.events,
+                p0x + 5000.0,
+                p0z,
+            );
         }
         for _ in 0..18 {
             step_room_simulation(&cfg, &mut room, dt, |_| {});
@@ -1443,5 +1483,59 @@ mod tests {
         let (cx, cz) = clamp_to_baron_pit_half(&cfg, 500.0, 500.0, 0, 65.0);
         assert!((cx + cz) * actions::INV_SQRT2 <= -cfg.line_buffer + 1e-6);
         assert!((cx * cx + cz * cz).sqrt() <= cfg.pit_radius - 65.0 + 1e-6);
+    }
+
+    #[test]
+    fn velkoz_q_split_and_off_axis_hit() {
+        let cfg = test_cfg();
+        let mut room = create_mirror_room(&cfg, "velkoz", false);
+        let dt = 1.0 / (cfg.tick_rate as f64);
+        {
+            let p0 = room.players[0].as_mut().unwrap();
+            p0.x = -200.0;
+            p0.z = -200.0;
+            p0.target_x = -200.0;
+            p0.target_z = -200.0;
+            let p1 = room.players[1].as_mut().unwrap();
+            p1.x = 200.0;
+            p1.z = 120.0;
+            p1.target_x = 200.0;
+            p1.target_z = 120.0;
+        }
+        {
+            let [p0, _] = &mut room.players;
+            cast_primary_ability(
+                &cfg,
+                p0.as_mut().unwrap(),
+                &mut room.projectiles,
+                &mut room.next_proj_id,
+                &mut room.events,
+                200.0,
+                -200.0,
+            );
+        }
+        for _ in 0..18 {
+            step_room_simulation(&cfg, &mut room, dt, |_| {});
+        }
+        assert_eq!(room.projectiles.len(), 1);
+        {
+            let [p0, _] = &mut room.players;
+            cast_primary_ability(
+                &cfg,
+                p0.as_mut().unwrap(),
+                &mut room.projectiles,
+                &mut room.next_proj_id,
+                &mut room.events,
+                200.0,
+                -200.0,
+            );
+        }
+        assert!(room.projectiles[0].queued_split);
+        for _ in 0..48 {
+            step_room_simulation(&cfg, &mut room, dt, |_| {});
+        }
+        assert!(room.events.iter().any(|e| matches!(e, GameEvent::QSplit { .. })));
+        assert!(room.events.iter().any(|e| matches!(e, GameEvent::QHit { .. })));
+        assert!(room.players[1].as_ref().unwrap().slow_timer > 1.0);
     }
 }

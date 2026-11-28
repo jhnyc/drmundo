@@ -1,7 +1,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 use crate::config::GameplayConfig;
-use crate::model::{BotAIState, GameRoom, PendingCast, ServerPlayerState};
+use crate::model::{BotAIState, GameRoom, PendingCast, ServerPlayerState, ServerProjectile};
 use crate::protocol::{GameEvent, PlayerMatchStats};
 
 pub const INV_SQRT2: f64 = FRAC_1_SQRT_2;
@@ -183,13 +183,89 @@ pub fn reset_round_state(cfg: &GameplayConfig, room: &mut GameRoom) {
     }
 }
 
+pub fn split_primary_projectile(
+    projectiles: &mut Vec<ServerProjectile>,
+    next_proj_id: &mut i64,
+    events: &mut Vec<GameEvent>,
+    proj_index: usize,
+    exclude_victim_slot: Option<usize>,
+) {
+    if proj_index >= projectiles.len() {
+        return;
+    }
+    let proj = projectiles.remove(proj_index);
+    let dirs = [(-proj.dir_z, proj.dir_x), (proj.dir_z, -proj.dir_x)];
+    let mut split_proj_ids = [0_i64; 2];
+
+    for (k, (dx, dz)) in dirs.iter().enumerate() {
+        *next_proj_id += 1;
+        let child_id = *next_proj_id;
+        split_proj_ids[k] = child_id;
+        projectiles.push(ServerProjectile {
+            id: child_id,
+            owner_slot: proj.owner_slot,
+            champion_id: proj.champion_id.clone(),
+            kind: "split".to_string(),
+            can_split: false,
+            age: 0.0,
+            recast_delay: 0.0,
+            queued_split: false,
+            split_range: 0.0,
+            split_speed: 0.0,
+            split_radius: 0.0,
+            exclude_victim_slot,
+            x: proj.x,
+            z: proj.z,
+            start_x: proj.x,
+            start_z: proj.z,
+            dir_x: *dx,
+            dir_z: *dz,
+            speed: proj.split_speed,
+            max_range: proj.split_range,
+            radius: proj.split_radius,
+            damage_flat_min: proj.damage_flat_min,
+            damage_percent_current_hp: proj.damage_percent_current_hp,
+            slow_percent: proj.slow_percent,
+            slow_duration: proj.slow_duration,
+            refund_on_hit: proj.refund_on_hit,
+        });
+    }
+
+    events.push(GameEvent::QSplit {
+        proj_id: proj.id,
+        split_proj_ids,
+        slot: proj.owner_slot,
+        champion_id: proj.champion_id,
+        x: proj.x,
+        z: proj.z,
+        dir_x: proj.dir_x,
+        dir_z: proj.dir_z,
+    });
+}
+
 pub fn cast_primary_ability(
     cfg: &GameplayConfig,
     player: &mut ServerPlayerState,
+    projectiles: &mut Vec<ServerProjectile>,
+    next_proj_id: &mut i64,
     events: &mut Vec<GameEvent>,
     raw_target_x: f64,
     raw_target_z: f64,
 ) {
+    if player.alive {
+        if let Some(active_idx) = projectiles
+            .iter()
+            .position(|pr| pr.owner_slot == player.slot && pr.can_split)
+        {
+            if projectiles[active_idx].age >= projectiles[active_idx].recast_delay {
+                split_primary_projectile(projectiles, next_proj_id, events, active_idx, None);
+            } else {
+                projectiles[active_idx].queued_split = true;
+            }
+            return;
+        }
+    }
+
     if !player.alive || player.q_cd > 0.0 || player.cast_timer > 0.0 || player.knockup_timer > 0.0 {
         return;
     }

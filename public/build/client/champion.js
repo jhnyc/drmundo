@@ -3,6 +3,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { DEFAULT_CHAMPION_ID, getChampionConfig } from '../shared/champions/index.js';
 import { ensureKtx2Loader, gltfLoader, objLoader, scene, scheduleKtx2Dispose, textureLoader } from './scene.js';
 const _pelvisWorld = new THREE.Vector3();
+const _castOriginFallback = new THREE.Vector3();
 const sharedShadowGeo = new THREE.CircleGeometry(52, 24);
 sharedShadowGeo.rotateX(-Math.PI / 2);
 const sharedShadowMat = new THREE.MeshBasicMaterial({
@@ -105,6 +106,7 @@ export class ChampionRig {
     config;
     model = null;
     pelvisNode = null;
+    castOriginNode = null;
     mixer = null;
     clips = new Map();
     activeAction = null;
@@ -149,6 +151,7 @@ export class ChampionRig {
         this.activeAction = null;
         this.currentAnimKey = '';
         this.pelvisNode = null;
+        this.castOriginNode = null;
         this.castHiddenMesh = null;
         for (const mat of this.bodyMaterials) {
             mat.dispose();
@@ -184,6 +187,9 @@ export class ChampionRig {
                 this.pelvisNode = node;
                 break;
             }
+        }
+        if (modelCfg.castOriginBone) {
+            this.castOriginNode = this.model.getObjectByName(modelCfg.castOriginBone) || null;
         }
         const hideCfg = modelCfg.castMeshHide;
         this.model.traverse((child) => {
@@ -242,6 +248,15 @@ export class ChampionRig {
         }
         nextAction.play();
         this.activeAction = nextAction;
+    }
+    getCastOriginWorldPos(out) {
+        if (this.castOriginNode) {
+            this.castOriginNode.updateWorldMatrix(true, false);
+            this.castOriginNode.getWorldPosition(out);
+            out.y = Math.max(40, out.y);
+            return out;
+        }
+        return out.set(this.root.position.x, 95, this.root.position.z);
     }
     triggerCastVisual() {
         this.playAnim('q_cast', true);

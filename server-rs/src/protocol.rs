@@ -76,6 +76,7 @@ pub struct PlayerSnapshotRef<'a> {
     pub anim: &'a str,
     pub q_cd: f64,
     pub max_q_cd: f64,
+    pub q_recast_active: bool,
     pub spell_cd: [f64; 2],
     pub max_spell_cd: [f64; 2],
     pub spells: [&'a str; 2],
@@ -95,6 +96,7 @@ pub struct ProjectileSnapshotRef<'a> {
     pub id: i64,
     pub owner_slot: usize,
     pub champion_id: &'a str,
+    pub kind: &'a str,
     pub x: f64,
     pub z: f64,
     pub dir_x: f64,
@@ -146,6 +148,21 @@ pub enum GameEvent {
         champion_id: String,
         #[serde(rename = "projId")]
         proj_id: i64,
+        x: f64,
+        z: f64,
+        #[serde(rename = "dirX")]
+        dir_x: f64,
+        #[serde(rename = "dirZ")]
+        dir_z: f64,
+    },
+    QSplit {
+        #[serde(rename = "projId")]
+        proj_id: i64,
+        #[serde(rename = "splitProjIds")]
+        split_proj_ids: [i64; 2],
+        slot: usize,
+        #[serde(rename = "championId")]
+        champion_id: String,
         x: f64,
         z: f64,
         #[serde(rename = "dirX")]

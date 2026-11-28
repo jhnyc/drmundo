@@ -63,6 +63,15 @@ export interface ServerProjectile {
   id: number;
   ownerSlot: number;
   championId: ChampionId;
+  kind: 'primary' | 'split';
+  canSplit: boolean;
+  age: number;
+  recastDelay: number;
+  queuedSplit: boolean;
+  splitRange: number;
+  splitSpeed: number;
+  splitRadius: number;
+  excludeVictimSlot?: number;
   x: number;
   z: number;
   startX: number;

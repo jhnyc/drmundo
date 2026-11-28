@@ -3,7 +3,7 @@ import { audio } from './audio.js';
 import { championRigs } from './champion.js';
 import { renderChampionPickerUI, showAnnouncerBanner, showToast, spawnFloatingCombatText, updateInGameHud, updatePerformanceHud } from './hud.js';
 import { SPELL_ICONS, SPELL_NAMES, getEl, state } from './state.js';
-import { spawnCastAuraVfx, spawnFlashVfx, spawnGhostVfx, spawnHealVfx, spawnRingBurstVfx, spawnZoneEruptionVfx } from './vfx.js';
+import { spawnCastAuraVfx, spawnFlashVfx, spawnGhostVfx, spawnHealVfx, spawnPlasmaHitVfx, spawnPlasmaMissVfx, spawnPlasmaSplitVfx, spawnRingBurstVfx, spawnZoneEruptionVfx } from './vfx.js';
 export function getShareableRoomUrl(includePasscode = true) {
     const url = new URL(window.location.origin);
     url.searchParams.set('room', state.roomId || '');
@@ -189,7 +189,11 @@ function handleGameEvents(events = []) {
             if (rig)
                 rig.triggerCastVisual();
             audio.playAbilityCast(ev.championId);
-            spawnCastAuraVfx(ev.championId, ev.x, ev.z);
+            spawnCastAuraVfx(ev.championId, ev.x, ev.z, ev.slot);
+        }
+        else if (ev.type === 'q_split') {
+            audio.playAbilitySplit(ev.championId);
+            spawnPlasmaSplitVfx(ev.championId, ev.x, ev.z, ev.dirX, ev.dirZ);
         }
         else if (ev.type === 'zone_spawn') {
             audio.playZoneSpawn(ev.championId);
@@ -201,7 +205,12 @@ function handleGameEvents(events = []) {
         else if (ev.type === 'q_hit') {
             const attackerChamp = getChampionConfig(ev.attackerChampionId);
             audio.playAbilityHit(ev.attackerChampionId);
-            spawnRingBurstVfx(ev.x, ev.z, attackerChamp.q.vfx.hitColorHex, 25, 115, 0.35);
+            if (attackerChamp.q.archetype === 'split_projectile') {
+                spawnPlasmaHitVfx(ev.attackerChampionId, ev.x, ev.z);
+            }
+            else {
+                spawnRingBurstVfx(ev.x, ev.z, attackerChamp.q.vfx.hitColorHex, 25, 115, 0.35);
+            }
             spawnFloatingCombatText(ev.x, ev.z, `-${ev.damage}`, 'magic-dmg');
             if (ev.knockupDuration && ev.knockupDuration > 0) {
                 spawnFloatingCombatText(ev.x, ev.z, 'AIRBORNE!', 'cc-text', 235);
@@ -217,7 +226,12 @@ function handleGameEvents(events = []) {
             if (ev.projId !== undefined) {
                 const champ = getChampionConfig(ev.attackerChampionId);
                 audio.playAbilityMiss(ev.attackerChampionId);
-                spawnRingBurstVfx(ev.x, ev.z, champ.q.vfx.missColorHex, 10, 45, 0.22);
+                if (champ.q.archetype === 'split_projectile') {
+                    spawnPlasmaMissVfx(ev.attackerChampionId, ev.x, ev.z);
+                }
+                else {
+                    spawnRingBurstVfx(ev.x, ev.z, champ.q.vfx.missColorHex, 10, 45, 0.22);
+                }
             }
         }
         else if (ev.type === 'spell_flash') {

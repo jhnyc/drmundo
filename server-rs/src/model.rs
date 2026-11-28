@@ -67,6 +67,24 @@ pub struct ServerProjectile {
     pub id: i64,
     pub owner_slot: usize,
     pub champion_id: String,
+    #[serde(default = "default_proj_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub can_split: bool,
+    #[serde(default)]
+    pub age: f64,
+    #[serde(default)]
+    pub recast_delay: f64,
+    #[serde(default)]
+    pub queued_split: bool,
+    #[serde(default)]
+    pub split_range: f64,
+    #[serde(default)]
+    pub split_speed: f64,
+    #[serde(default)]
+    pub split_radius: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude_victim_slot: Option<usize>,
     pub x: f64,
     pub z: f64,
     pub start_x: f64,
@@ -81,6 +99,10 @@ pub struct ServerProjectile {
     pub slow_percent: f64,
     pub slow_duration: f64,
     pub refund_on_hit: f64,
+}
+
+fn default_proj_kind() -> String {
+    "primary".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

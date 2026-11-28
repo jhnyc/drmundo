@@ -6,7 +6,8 @@ use crate::protocol::GameEvent;
 pub fn update_bot_ai(
     cfg: &GameplayConfig,
     cooldown_mode: &str,
-    projectiles: &[ServerProjectile],
+    projectiles: &mut Vec<ServerProjectile>,
+    next_proj_id: &mut i64,
     ground_zones: &[ServerGroundZone],
     events: &mut Vec<GameEvent>,
     bot: &mut ServerPlayerState,
@@ -26,18 +27,19 @@ pub fn update_bot_ai(
     let bot_champ = cfg.get_champion(&bot.champion_id);
     let opp_champ = cfg.get_champion(&opponent.champion_id);
 
-    // 1. Check incoming projectiles -> dodge perpendicular
-    let mut danger_proj: Option<&ServerProjectile> = None;
-    for proj in projectiles {
+    // 1. Check incoming projectiles -> dodge perpendicular (pick closest threat)
+    let mut danger_proj: Option<ServerProjectile> = None;
+    let mut best_forward_dot = f64::INFINITY;
+    for proj in projectiles.iter() {
         if proj.owner_slot != bot.slot {
             let to_bot_x = bot.x - proj.x;
             let to_bot_z = bot.z - proj.z;
             let forward_dot = to_bot_x * proj.dir_x + to_bot_z * proj.dir_z;
-            if forward_dot > -40.0 && forward_dot < 700.0 {
+            if forward_dot > -40.0 && forward_dot < 700.0 && forward_dot < best_forward_dot {
                 let perp_dist = (to_bot_x * -proj.dir_z + to_bot_z * proj.dir_x).abs();
                 if perp_dist < bot_champ.stats.hitbox_radius + proj.radius + 85.0 {
-                    danger_proj = Some(proj);
-                    break;
+                    danger_proj = Some(proj.clone());
+                    best_forward_dot = forward_dot;
                 }
             }
         }
@@ -148,6 +150,27 @@ pub fn update_bot_ai(
         }
     }
 
+    // 2.5 Vel'Koz Q2 geometry recast
+    let mut should_split = false;
+    for proj in projectiles.iter() {
+        if proj.owner_slot == bot.slot && proj.can_split && !proj.queued_split && proj.age >= proj.recast_delay {
+            let to_opp_x = opponent.x - proj.x;
+            let to_opp_z = opponent.z - proj.z;
+            let forward_dot = to_opp_x * proj.dir_x + to_opp_z * proj.dir_z;
+            let perp_dist = (to_opp_x * -proj.dir_z + to_opp_z * proj.dir_x).abs();
+            if forward_dot.abs() <= 62.0
+                && perp_dist > opp_champ.stats.hitbox_radius + proj.radius * 0.75
+                && perp_dist < proj.split_range - 40.0
+            {
+                should_split = true;
+                break;
+            }
+        }
+    }
+    if should_split {
+        cast_primary_ability(cfg, bot, projectiles, next_proj_id, events, opponent.x, opponent.z);
+    }
+
     let q_think_cd = bot.ai_state.as_ref().map(|s| s.q_think_cooldown).unwrap_or(1.0);
     if bot.q_cd <= 0.0 && bot.cast_timer <= 0.0 && bot.knockup_timer <= 0.0 && q_think_cd <= 0.0 {
         let q = &bot_champ.q;
@@ -164,7 +187,7 @@ pub fn update_bot_ai(
             let mut aim_x = opponent.x;
             let mut aim_z = opponent.z;
 
-            if q.archetype == "linear_projectile" {
+            if q.archetype == "linear_projectile" || q.archetype == "split_projectile" {
                 let travel_time = dist / q.speed;
                 if opp_move_dist_sq > 225.0 {
                     let opp_move_dist = opp_move_dist_sq.sqrt();
@@ -172,8 +195,19 @@ pub fn update_bot_ai(
                     aim_x += (opp_dx / opp_move_dist) * opp_champ.stats.base_move_speed * travel_time * lead_factor;
                     aim_z += (opp_dz / opp_move_dist) * opp_champ.stats.base_move_speed * travel_time * lead_factor;
                 }
-                aim_x += (fastrand::f64() - 0.5) * 55.0;
-                aim_z += (fastrand::f64() - 0.5) * 55.0;
+                if q.archetype == "split_projectile" && fastrand::f64() < 0.45 {
+                    let sign = if fastrand::f64() < 0.5 { -1.0 } else { 1.0 };
+                    let offset_angle = sign * (0.45 + fastrand::f64() * 0.3);
+                    let rel_x = aim_x - bot.x;
+                    let rel_z = aim_z - bot.z;
+                    let cos_a = offset_angle.cos();
+                    let sin_a = offset_angle.sin();
+                    aim_x = bot.x + rel_x * cos_a - rel_z * sin_a;
+                    aim_z = bot.z + rel_x * sin_a + rel_z * cos_a;
+                } else {
+                    aim_x += (fastrand::f64() - 0.5) * 55.0;
+                    aim_z += (fastrand::f64() - 0.5) * 55.0;
+                }
             } else {
                 let lead_time = q.cast_time + q.delay;
                 if opp_move_dist_sq > 225.0 {
@@ -187,7 +221,7 @@ pub fn update_bot_ai(
                 aim_z += (fastrand::f64() - 0.5) * 40.0;
             }
 
-            cast_primary_ability(cfg, bot, events, aim_x, aim_z);
+            cast_primary_ability(cfg, bot, projectiles, next_proj_id, events, aim_x, aim_z);
             if let Some(ai_mut) = bot.ai_state.as_mut() {
                 ai_mut.q_think_cooldown = 0.25 + fastrand::f64() * 0.35;
             }

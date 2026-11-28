@@ -1,6 +1,6 @@
 use axum::extract::ws::Utf8Bytes;
 
-use crate::actions::clamp_to_baron_pit_half;
+use crate::actions::{clamp_to_baron_pit_half, split_primary_projectile};
 use crate::bot::update_bot_ai;
 use crate::config::GameplayConfig;
 use crate::model::{GameRoom, ServerGroundZone, ServerPlayerState, ServerProjectile};
@@ -48,15 +48,30 @@ fn release_pending_cast(cfg: &GameplayConfig, room: &mut GameRoom, slot: usize) 
     let q = &champ.q;
     let (slow_pct, slow_dur) = q.slow.as_ref().map(|s| (s.percent, s.duration)).unwrap_or((0.0, 0.0));
 
-    if q.archetype == "linear_projectile" {
+    if q.archetype == "linear_projectile" || q.archetype == "split_projectile" {
         room.next_proj_id += 1;
         let proj_id = room.next_proj_id;
         let spawn_x = px + pc.dir_x * q.spawn_offset;
         let spawn_z = pz + pc.dir_z * q.spawn_offset;
+        let is_split = q.archetype == "split_projectile";
+        let (split_range, split_speed, split_radius) = q
+            .split
+            .as_ref()
+            .map(|s| (s.range, s.speed, s.radius))
+            .unwrap_or((0.0, 0.0, 0.0));
         room.projectiles.push(ServerProjectile {
             id: proj_id,
             owner_slot: p_slot,
             champion_id: p_champ_id.clone(),
+            kind: "primary".to_string(),
+            can_split: is_split,
+            age: 0.0,
+            recast_delay: if is_split { q.recast_delay } else { 0.0 },
+            queued_split: false,
+            split_range,
+            split_speed,
+            split_radius,
+            exclude_victim_slot: None,
             x: spawn_x,
             z: spawn_z,
             start_x: spawn_x,
@@ -245,7 +260,8 @@ fn step_players(cfg: &GameplayConfig, room: &mut GameRoom, dt: f64) {
                     update_bot_ai(
                         cfg,
                         &room.settings.cooldown_mode,
-                        &room.projectiles,
+                        &mut room.projectiles,
+                        &mut room.next_proj_id,
                         &room.ground_zones,
                         &mut room.events,
                         bot,
@@ -257,7 +273,8 @@ fn step_players(cfg: &GameplayConfig, room: &mut GameRoom, dt: f64) {
                 update_bot_ai(
                     cfg,
                     &room.settings.cooldown_mode,
-                    &room.projectiles,
+                    &mut room.projectiles,
+                    &mut room.next_proj_id,
                     &room.ground_zones,
                     &mut room.events,
                     bot,
@@ -371,11 +388,28 @@ where
     let mut i = room.projectiles.len();
     while i > 0 {
         i -= 1;
+        room.projectiles[i].age += dt;
+        if room.projectiles[i].can_split
+            && room.projectiles[i].queued_split
+            && room.projectiles[i].age >= room.projectiles[i].recast_delay
+        {
+            split_primary_projectile(
+                &mut room.projectiles,
+                &mut room.next_proj_id,
+                &mut room.events,
+                i,
+                None,
+            );
+            continue;
+        }
+
         room.projectiles[i].x += room.projectiles[i].dir_x * room.projectiles[i].speed * dt;
         room.projectiles[i].z += room.projectiles[i].dir_z * room.projectiles[i].speed * dt;
 
         let target_slot = 1 - room.projectiles[i].owner_slot;
-        let hit = if let Some(target) = room.players[target_slot].as_ref().filter(|t| t.alive) {
+        let hit = if room.projectiles[i].exclude_victim_slot == Some(target_slot) {
+            false
+        } else if let Some(target) = room.players[target_slot].as_ref().filter(|t| t.alive) {
             let target_champ = cfg.get_champion(&target.champion_id);
             let hit_dx = target.x - room.projectiles[i].x;
             let hit_dz = target.z - room.projectiles[i].z;
@@ -386,21 +420,39 @@ where
         };
 
         if hit {
-            let p_copy = room.projectiles.remove(i);
+            let p_id = room.projectiles[i].id;
+            let p_owner = room.projectiles[i].owner_slot;
+            let p_champ = room.projectiles[i].champion_id.clone();
+            let p_flat = room.projectiles[i].damage_flat_min;
+            let p_pct = room.projectiles[i].damage_percent_current_hp;
+            let p_slow_pct = room.projectiles[i].slow_percent;
+            let p_slow_dur = room.projectiles[i].slow_duration;
+            let p_refund = room.projectiles[i].refund_on_hit;
+            if room.projectiles[i].can_split {
+                split_primary_projectile(
+                    &mut room.projectiles,
+                    &mut room.next_proj_id,
+                    &mut room.events,
+                    i,
+                    Some(target_slot),
+                );
+            } else {
+                room.projectiles.remove(i);
+            }
             apply_hit_and_check_round_end(
                 room,
                 HitParams {
-                    attacker_slot: p_copy.owner_slot,
-                    attacker_champion_id: p_copy.champion_id,
+                    attacker_slot: p_owner,
+                    attacker_champion_id: p_champ,
                     victim_slot: target_slot,
-                    proj_id: Some(p_copy.id),
+                    proj_id: Some(p_id),
                     zone_id: None,
-                    damage_flat_min: p_copy.damage_flat_min,
-                    damage_pct_hp: p_copy.damage_percent_current_hp,
-                    slow_percent: p_copy.slow_percent,
-                    slow_duration: p_copy.slow_duration,
+                    damage_flat_min: p_flat,
+                    damage_pct_hp: p_pct,
+                    slow_percent: p_slow_pct,
+                    slow_duration: p_slow_dur,
                     knockup_duration: None,
-                    refund_on_hit: p_copy.refund_on_hit,
+                    refund_on_hit: p_refund,
                 },
                 on_game_over,
             );
@@ -409,19 +461,30 @@ where
 
         let trav_dx = room.projectiles[i].x - room.projectiles[i].start_x;
         let trav_dz = room.projectiles[i].z - room.projectiles[i].start_z;
-        let dist_center_sq = room.projectiles[i].x * room.projectiles[i].x + room.projectiles[i].z * room.projectiles[i].z;
+        let dist_center_sq =
+            room.projectiles[i].x * room.projectiles[i].x + room.projectiles[i].z * room.projectiles[i].z;
         if trav_dx * trav_dx + trav_dz * trav_dz >= room.projectiles[i].max_range * room.projectiles[i].max_range
             || dist_center_sq >= max_edge_sq
         {
-            let p_copy = room.projectiles.remove(i);
-            room.events.push(GameEvent::QMiss {
-                proj_id: Some(p_copy.id),
-                zone_id: None,
-                attacker_slot: p_copy.owner_slot,
-                attacker_champion_id: p_copy.champion_id,
-                x: p_copy.x,
-                z: p_copy.z,
-            });
+            if room.projectiles[i].can_split {
+                split_primary_projectile(
+                    &mut room.projectiles,
+                    &mut room.next_proj_id,
+                    &mut room.events,
+                    i,
+                    None,
+                );
+            } else {
+                let p_copy = room.projectiles.remove(i);
+                room.events.push(GameEvent::QMiss {
+                    proj_id: Some(p_copy.id),
+                    zone_id: None,
+                    attacker_slot: p_copy.owner_slot,
+                    attacker_champion_id: p_copy.champion_id,
+                    x: p_copy.x,
+                    z: p_copy.z,
+                });
+            }
         }
     }
 }
@@ -513,7 +576,10 @@ where
     step_ground_zones(cfg, room, dt, &mut on_game_over);
 }
 
-fn serialize_player_snapshot_ref<'a>(p: Option<&'a ServerPlayerState>) -> Option<PlayerSnapshotRef<'a>> {
+fn serialize_player_snapshot_ref<'a>(
+    p: Option<&'a ServerPlayerState>,
+    q_recast_active: bool,
+) -> Option<PlayerSnapshotRef<'a>> {
     let p = p?;
     Some(PlayerSnapshotRef {
         slot: p.slot,
@@ -530,6 +596,7 @@ fn serialize_player_snapshot_ref<'a>(p: Option<&'a ServerPlayerState>) -> Option
         anim: &p.anim,
         q_cd: round2(p.q_cd),
         max_q_cd: p.max_q_cd,
+        q_recast_active,
         spell_cd: [round2(p.spell_cd[0]), round2(p.spell_cd[1])],
         max_spell_cd: p.max_spell_cd,
         spells: [&p.spells[0], &p.spells[1]],
@@ -545,6 +612,9 @@ fn serialize_player_snapshot_ref<'a>(p: Option<&'a ServerPlayerState>) -> Option
 }
 
 pub fn serialize_state_snapshot_utf8(room: &GameRoom, buf: &mut Vec<u8>) -> Option<Utf8Bytes> {
+    let p0_recast = room.projectiles.iter().any(|pr| pr.owner_slot == 0 && pr.can_split);
+    let p1_recast = room.projectiles.iter().any(|pr| pr.owner_slot == 1 && pr.can_split);
+
     let projectiles = if room.projectiles.is_empty() {
         Vec::new()
     } else {
@@ -554,6 +624,7 @@ pub fn serialize_state_snapshot_utf8(room: &GameRoom, buf: &mut Vec<u8>) -> Opti
                 id: pr.id,
                 owner_slot: pr.owner_slot,
                 champion_id: &pr.champion_id,
+                kind: &pr.kind,
                 x: round1(pr.x),
                 z: round1(pr.z),
                 dir_x: round3(pr.dir_x),
@@ -588,8 +659,8 @@ pub fn serialize_state_snapshot_utf8(room: &GameRoom, buf: &mut Vec<u8>) -> Opti
         round: room.round,
         countdown_timer: room.countdown_timer.max(0.0),
         players: [
-            serialize_player_snapshot_ref(room.players[0].as_ref()),
-            serialize_player_snapshot_ref(room.players[1].as_ref()),
+            serialize_player_snapshot_ref(room.players[0].as_ref(), p0_recast),
+            serialize_player_snapshot_ref(room.players[1].as_ref(), p1_recast),
         ],
         projectiles,
         ground_zones,

@@ -44,6 +44,14 @@ pub struct ChampionStats {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SplitProjectileSubConfig {
+    pub range: f64,
+    pub speed: f64,
+    pub radius: f64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QAbilityConfig {
     pub archetype: String,
     pub hp_cost: f64,
@@ -58,6 +66,10 @@ pub struct QAbilityConfig {
     pub radius: f64,
     #[serde(default)]
     pub spawn_offset: f64,
+    #[serde(default)]
+    pub recast_delay: f64,
+    #[serde(default)]
+    pub split: Option<SplitProjectileSubConfig>,
     pub damage: DamageConfig,
     #[serde(default)]
     pub knockup_duration: f64,

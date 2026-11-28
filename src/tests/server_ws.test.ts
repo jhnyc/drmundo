@@ -220,6 +220,64 @@ test('live server WS enforces same-champ vs same-champ mirror and executes ChoGa
     assert.equal(threeRes.headers.get('content-encoding'), 'gzip');
     const threeText = await threeRes.text();
     assert.ok(threeText.includes('WebGLRenderer'));
+
+    // Vel'Koz Plasma Fission live E2E test: create room as velkoz, cast Q1, recast Q2 -> q_split
+    msgs0.length = 0;
+    ws0.send(
+      JSON.stringify({
+        type: 'create_room',
+        name: 'VelHost',
+        championId: 'velkoz',
+        spells: ['flash', 'ghost'],
+        withBot: true
+      })
+    );
+    const velJoined = await nextMatching(
+      msgs0,
+      (m) => m.type === 'joined_room' && m.lobby.championId === 'velkoz',
+      ws0
+    );
+    assert.equal(velJoined.type, 'joined_room');
+
+    msgs0.length = 0;
+    ws0.send(JSON.stringify({ type: 'start_match' }));
+    await nextMatching(
+      msgs0,
+      (m) => m.type === 'state_snapshot' && m.state === 'playing',
+      ws0,
+      5000
+    );
+
+    msgs0.length = 0;
+    ws0.send(JSON.stringify({ type: 'cast_q', x: 300, z: -300 }));
+    await nextMatching(
+      msgs0,
+      (m) =>
+        m.type === 'state_snapshot' &&
+        m.events.some((e) => e.type === 'q_launch' && e.championId === 'velkoz'),
+      ws0,
+      2000
+    );
+
+    ws0.send(JSON.stringify({ type: 'cast_q', x: 300, z: -300 }));
+    const splitSnap = await nextMatching(
+      msgs0,
+      (m) =>
+        m.type === 'state_snapshot' &&
+        m.events.some((e) => e.type === 'q_split' && e.championId === 'velkoz'),
+      ws0,
+      2000
+    );
+    assert.equal(splitSnap.type, 'state_snapshot');
+    if (splitSnap.type === 'state_snapshot') {
+      const splitEv = splitSnap.events.find((e) => e.type === 'q_split');
+      assert.ok(splitEv && splitEv.type === 'q_split');
+      assert.equal(splitEv.splitProjIds.length, 2);
+      assert.equal(
+        splitSnap.projectiles.some((pr) => pr.kind === 'split' && pr.championId === 'velkoz'),
+        true
+      );
+    }
   } finally {
     ws0?.close();
     ws1?.close();

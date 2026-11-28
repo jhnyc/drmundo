@@ -179,12 +179,91 @@ export function resetRoundState(room: GameRoom): void {
   }
 }
 
+export function splitPrimaryProjectile(
+  room: GameRoom,
+  projIndex: number,
+  excludeVictimSlot?: number
+): void {
+  const proj = room.projectiles[projIndex];
+  if (!proj) return;
+  room.projectiles.splice(projIndex, 1);
+
+  // Two perpendicular directions (+90 deg and -90 deg)
+  const dirs: Array<[number, number]> = [
+    [-proj.dirZ, proj.dirX],
+    [proj.dirZ, -proj.dirX]
+  ];
+  const splitProjIds: [number, number] = [0, 0];
+
+  for (let k = 0; k < 2; k++) {
+    const [dx, dz] = dirs[k];
+    const childId = ++room.nextProjId;
+    splitProjIds[k] = childId;
+    room.projectiles.push({
+      id: childId,
+      ownerSlot: proj.ownerSlot,
+      championId: proj.championId,
+      kind: 'split',
+      canSplit: false,
+      age: 0,
+      recastDelay: 0,
+      queuedSplit: false,
+      splitRange: 0,
+      splitSpeed: 0,
+      splitRadius: 0,
+      excludeVictimSlot,
+      x: proj.x,
+      z: proj.z,
+      startX: proj.x,
+      startZ: proj.z,
+      dirX: dx,
+      dirZ: dz,
+      speed: proj.splitSpeed,
+      maxRange: proj.splitRange,
+      radius: proj.splitRadius,
+      damageFlatMin: proj.damageFlatMin,
+      damagePercentCurrentHp: proj.damagePercentCurrentHp,
+      slowPercent: proj.slowPercent,
+      slowDuration: proj.slowDuration,
+      refundOnHit: proj.refundOnHit
+    });
+  }
+
+  room.events.push({
+    type: 'q_split',
+    projId: proj.id,
+    splitProjIds,
+    slot: proj.ownerSlot,
+    championId: proj.championId,
+    x: proj.x,
+    z: proj.z,
+    dirX: proj.dirX,
+    dirZ: proj.dirZ
+  });
+}
+
 export function castPrimaryAbility(
   room: GameRoom,
   player: ServerPlayerState,
   rawTargetX: number,
   rawTargetZ: number
 ): void {
+  // Q2 Recast: if player has an active splittable primary bolt, split (or buffer split)
+  if (player.alive) {
+    const activeIdx = room.projectiles.findIndex(
+      (pr) => pr.ownerSlot === player.slot && pr.canSplit
+    );
+    if (activeIdx !== -1) {
+      const activeProj = room.projectiles[activeIdx];
+      if (activeProj.age >= activeProj.recastDelay) {
+        splitPrimaryProjectile(room, activeIdx);
+      } else {
+        activeProj.queuedSplit = true;
+      }
+      return;
+    }
+  }
+
   if (!player.alive || player.qCd > 0 || player.castTimer > 0 || player.knockupTimer > 0) return;
 
   const champ = getChampionConfig(player.championId);

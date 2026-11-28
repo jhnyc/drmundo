@@ -31,15 +31,18 @@ function assertPublicAssetExists(url: string | undefined, label: string): void {
 
 test('champion registry validates defaults and lookups', () => {
   assert.equal(DEFAULT_CHAMPION_ID, 'drmundo');
-  assert.ok(CHAMPION_LIST.length >= 2);
+  assert.ok(CHAMPION_LIST.length >= 3);
   assert.equal(isValidChampionId('drmundo'), true);
   assert.equal(isValidChampionId('chogath'), true);
+  assert.equal(isValidChampionId('velkoz'), true);
   assert.equal(isValidChampionId('nonexistent'), false);
   assert.equal(normalizeChampionId('  DrMundo  '), 'drmundo');
   assert.equal(normalizeChampionId('CHOGATH'), 'chogath');
+  assert.equal(normalizeChampionId('VELKOZ'), 'velkoz');
   assert.equal(normalizeChampionId('unknown'), DEFAULT_CHAMPION_ID);
   assert.equal(getChampionConfig('drmundo'), CHAMPION_REGISTRY.drmundo);
   assert.equal(getChampionConfig('chogath'), CHAMPION_REGISTRY.chogath);
+  assert.equal(getChampionConfig('velkoz'), CHAMPION_REGISTRY.velkoz);
 });
 
 test('every registered champion has valid stats, abilities, and existing asset files', () => {
@@ -76,11 +79,34 @@ test('every registered champion has valid stats, abilities, and existing asset f
       assertPublicAssetExists(zv.rockTextureUrl, `${champ.id}.q.zoneVisual.rockTextureUrl`);
     }
 
+    if (champ.q.archetype === 'split_projectile') {
+      const pv = champ.q.projectileVisual;
+      assertPublicAssetExists(pv.ballTextureUrl, `${champ.id}.q.projectileVisual.ballTextureUrl`);
+      assertPublicAssetExists(pv.coreCenterTextureUrl, `${champ.id}.q.projectileVisual.coreCenterTextureUrl`);
+      assertPublicAssetExists(pv.coreGlowTextureUrl, `${champ.id}.q.projectileVisual.coreGlowTextureUrl`);
+      assertPublicAssetExists(pv.coreRingTextureUrl, `${champ.id}.q.projectileVisual.coreRingTextureUrl`);
+      assertPublicAssetExists(pv.trailTextureUrl, `${champ.id}.q.projectileVisual.trailTextureUrl`);
+      assertPublicAssetExists(pv.lightningTextureUrl, `${champ.id}.q.projectileVisual.lightningTextureUrl`);
+      assertPublicAssetExists(pv.ringTextureUrl, `${champ.id}.q.projectileVisual.ringTextureUrl`);
+      assertPublicAssetExists(pv.ringRedTextureUrl, `${champ.id}.q.projectileVisual.ringRedTextureUrl`);
+      assertPublicAssetExists(pv.implodeCircleTextureUrl, `${champ.id}.q.projectileVisual.implodeCircleTextureUrl`);
+      assertPublicAssetExists(pv.implodeDotsTextureUrl, `${champ.id}.q.projectileVisual.implodeDotsTextureUrl`);
+      assertPublicAssetExists(pv.splitExplosionTextureUrl, `${champ.id}.q.projectileVisual.splitExplosionTextureUrl`);
+      assertPublicAssetExists(pv.splitSparkTextureUrl, `${champ.id}.q.projectileVisual.splitSparkTextureUrl`);
+      assertPublicAssetExists(pv.hitTextureUrl, `${champ.id}.q.projectileVisual.hitTextureUrl`);
+      assertPublicAssetExists(pv.voidGlowTextureUrl, `${champ.id}.q.projectileVisual.voidGlowTextureUrl`);
+      assertPublicAssetExists(pv.tentaclesTextureUrl, `${champ.id}.q.projectileVisual.tentaclesTextureUrl`);
+      assertPublicAssetExists(pv.telegraphTextureUrl, `${champ.id}.q.projectileVisual.telegraphTextureUrl`);
+      assertPublicAssetExists(pv.windupTextureUrl, `${champ.id}.q.projectileVisual.windupTextureUrl`);
+      assertPublicAssetExists(pv.starTrailTextureUrl, `${champ.id}.q.projectileVisual.starTrailTextureUrl`);
+    }
+
     const audioGroups = [
       champ.audio.chooseVo,
       champ.audio.tauntVo,
       champ.audio.qCastSfx,
       champ.audio.qCastVo,
+      champ.audio.qSplitSfx,
       champ.audio.qHitSfx,
       champ.audio.qMissSfx,
       champ.audio.zoneSpawnSfx,
@@ -147,6 +173,11 @@ test('exported shared/gameplay-config.json matches TypeScript constants and cham
     if (champ.q.archetype === 'linear_projectile') {
       assert.equal(exported.q.speed, champ.q.speed);
       assert.equal(exported.q.spawnOffset, champ.q.spawnOffset);
+    } else if (champ.q.archetype === 'split_projectile') {
+      assert.equal(exported.q.speed, champ.q.speed);
+      assert.equal(exported.q.spawnOffset, champ.q.spawnOffset);
+      assert.equal(exported.q.recastDelay, champ.q.recastDelay);
+      assert.deepEqual(exported.q.split, champ.q.split);
     } else {
       assert.equal(exported.q.delay, champ.q.delay);
       assert.equal(exported.q.knockupDuration, champ.q.knockupDuration);
