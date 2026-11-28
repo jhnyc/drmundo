@@ -99,6 +99,7 @@ test('every registered champion has valid stats, abilities, and existing asset f
       assertPublicAssetExists(pv.telegraphTextureUrl, `${champ.id}.q.projectileVisual.telegraphTextureUrl`);
       assertPublicAssetExists(pv.windupTextureUrl, `${champ.id}.q.projectileVisual.windupTextureUrl`);
       assertPublicAssetExists(pv.starTrailTextureUrl, `${champ.id}.q.projectileVisual.starTrailTextureUrl`);
+      assertPublicAssetExists(pv.ashTextureUrl, `${champ.id}.q.projectileVisual.ashTextureUrl`);
     }
 
     const audioGroups = [

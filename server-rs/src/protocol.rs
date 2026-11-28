@@ -99,6 +99,8 @@ pub struct ProjectileSnapshotRef<'a> {
     pub kind: &'a str,
     pub x: f64,
     pub z: f64,
+    pub start_x: f64,
+    pub start_z: f64,
     pub dir_x: f64,
     pub dir_z: f64,
     pub speed: f64,

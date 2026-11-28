@@ -103,6 +103,8 @@ export interface ProjectileSnapshot {
   kind?: 'primary' | 'split';
   x: number;
   z: number;
+  startX?: number;
+  startZ?: number;
   dirX: number;
   dirZ: number;
   speed: number;

@@ -236,7 +236,7 @@ function handleGameEvents(events: GameEvent[] = []): void {
       const rig = championRigs[ev.slot];
       if (rig) rig.triggerCastVisual();
       audio.playAbilityCast(ev.championId);
-      spawnCastAuraVfx(ev.championId, ev.x, ev.z, ev.slot);
+      spawnCastAuraVfx(ev.championId, ev.x, ev.z, ev.slot, ev.dirX, ev.dirZ);
     } else if (ev.type === 'q_split') {
       audio.playAbilitySplit(ev.championId);
       spawnPlasmaSplitVfx(ev.championId, ev.x, ev.z, ev.dirX, ev.dirZ);

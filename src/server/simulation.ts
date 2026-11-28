@@ -456,6 +456,8 @@ export function buildStateSnapshot(room: GameRoom): ServerToClientMessage {
     kind: pr.kind,
     x: Math.round(pr.x * 10) / 10,
     z: Math.round(pr.z * 10) / 10,
+    startX: Math.round(pr.startX * 10) / 10,
+    startZ: Math.round(pr.startZ * 10) / 10,
     dirX: Math.round(pr.dirX * 1000) / 1000,
     dirZ: Math.round(pr.dirZ * 1000) / 1000,
     speed: pr.speed,

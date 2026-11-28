@@ -72,6 +72,7 @@ export interface PlasmaProjectileVisualConfig {
   telegraphTextureUrl: string;
   windupTextureUrl: string;
   starTrailTextureUrl: string;
+  ashTextureUrl: string;
 }
 
 export interface GroundZoneVisualConfig {

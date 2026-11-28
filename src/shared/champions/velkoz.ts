@@ -57,9 +57,9 @@ export const VEL_KOZ_CONFIG: ChampionConfig = {
     url: '/assets/models/velkoz.glb',
     scale: LOL_SCALE * 0.92,
     pelvisBones: ['Root'],
-    pelvisRootMotionFactor: 0.85,
+    pelvisRootMotionFactor: 0.15,
     castOriginBone: 'Buffbone_Cstm_EyeBall',
-    castAnimDuration: 0.58,
+    castAnimDuration: 0.92,
     clips: {
       idle: {
         clipName: 'Velkoz_Idle1v2.anm',
@@ -73,7 +73,7 @@ export const VEL_KOZ_CONFIG: ChampionConfig = {
         clipName: 'Spell1',
         loop: 'once',
         clampWhenFinished: true,
-        timeScale: 1.55
+        timeScale: 1.08
       },
       death: { clipName: 'Death_Base', loop: 'once', clampWhenFinished: true, timeScale: 1.0 },
       taunt: { clipName: 'Taunt', loop: 'repeat', timeScale: 1.0 },
@@ -141,7 +141,8 @@ export const VEL_KOZ_CONFIG: ChampionConfig = {
       tentaclesTextureUrl: '/assets/vfx/velkoz_q_tentacles.png',
       telegraphTextureUrl: '/assets/vfx/velkoz_q_telegraph.png',
       windupTextureUrl: '/assets/vfx/velkoz_q_windup.png',
-      starTrailTextureUrl: '/assets/vfx/velkoz_q_startrail.png'
+      starTrailTextureUrl: '/assets/vfx/velkoz_q_startrail.png',
+      ashTextureUrl: '/assets/vfx/velkoz_q_ash.png'
     },
     vfx: {
       hitColorHex: 0xe666ff,

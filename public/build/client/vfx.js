@@ -188,13 +188,15 @@ export async function loadChampionVfxTextures() {
                 pv.tentaclesTextureUrl,
                 pv.telegraphTextureUrl,
                 pv.windupTextureUrl,
-                pv.starTrailTextureUrl
+                pv.starTrailTextureUrl,
+                pv.ashTextureUrl
             ];
             for (const u of pvUrls)
                 urls.add(u);
             repeatUrls.add(pv.trailTextureUrl);
             repeatUrls.add(pv.lightningTextureUrl);
             repeatUrls.add(pv.starTrailTextureUrl);
+            repeatUrls.add(pv.ashTextureUrl);
             sprite2x2Urls.add(pv.coreCenterTextureUrl);
         }
     }
@@ -255,10 +257,230 @@ const sharedHealBoltGeo = new THREE.CylinderGeometry(88, 64, 95, 28, 1, true);
 const sharedGhostCylGeo = new THREE.CylinderGeometry(82, 54, 125, 24, 1, true);
 const sharedGhostRibbonGeo = new THREE.PlaneGeometry(92, 42);
 const sharedPlasmaPlaneGeo = new THREE.PlaneGeometry(1, 1);
-const sharedPlasmaRibbonGeo = new THREE.PlaneGeometry(1, 1);
-sharedPlasmaRibbonGeo.rotateX(-Math.PI / 2);
-sharedPlasmaRibbonGeo.rotateY(Math.PI / 2);
+const sharedPlasmaSphereGeo = new THREE.SphereGeometry(1, 22, 18);
 const _eyeOriginVec = new THREE.Vector3();
+function buildTaperedBeamGeo() {
+    const segs = 14;
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+    const tilts = [0, Math.PI / 3];
+    for (let tIdx = 0; tIdx < tilts.length; tIdx++) {
+        const tilt = tilts[tIdx];
+        const cosT = Math.cos(tilt);
+        const sinT = Math.sin(tilt);
+        const baseVert = tIdx * (segs + 1) * 2;
+        for (let i = 0; i <= segs; i++) {
+            const s = i / segs; // 0 = tail tip (z = -1), 1 = orb head (z = 0)
+            const z = -(1 - s);
+            const halfW = 0.14 + 0.86 * Math.pow(s, 0.72);
+            positions.push(-halfW * cosT, -halfW * sinT, z);
+            uvs.push(s, 0);
+            positions.push(halfW * cosT, halfW * sinT, z);
+            uvs.push(s, 1);
+            if (i < segs) {
+                const row = baseVert + i * 2;
+                indices.push(row, row + 1, row + 2);
+                indices.push(row + 1, row + 3, row + 2);
+            }
+        }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    return geo;
+}
+const sharedTaperedBeamGeo = buildTaperedBeamGeo();
+let velkozEndIndicatorTex = null;
+function getVelkozEndIndicatorTex() {
+    if (velkozEndIndicatorTex)
+        return velkozEndIndicatorTex;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 256, 256);
+    // Outer glow
+    ctx.save();
+    ctx.translate(128, 128);
+    ctx.scale(1, -1); // Canvas +Y maps to -Z after rotation.x = -PI/2, so flip Y so tip points +Z
+    // Dark obsidian 3-pronged Void chevron pointing forward (+Z)
+    ctx.beginPath();
+    ctx.moveTo(0, 94);
+    ctx.lineTo(54, 18);
+    ctx.lineTo(82, -46);
+    ctx.lineTo(28, -22);
+    ctx.lineTo(0, -78);
+    ctx.lineTo(-28, -22);
+    ctx.lineTo(-82, -46);
+    ctx.lineTo(-54, 18);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(18, 4, 34, 0.88)';
+    ctx.fill();
+    ctx.shadowColor = '#d94dff';
+    ctx.shadowBlur = 18;
+    ctx.strokeStyle = '#c83dff';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    ctx.shadowBlur = 6;
+    ctx.strokeStyle = '#ff99ff';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    // Three Void eye dots inside chevron
+    const dots = [
+        [0, 26, 11],
+        [-26, -12, 8],
+        [26, -12, 8]
+    ];
+    for (const [dx, dy, r] of dots) {
+        ctx.beginPath();
+        ctx.arc(dx, dy, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#e87aff';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(dx, dy, r * 0.48, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+    }
+    ctx.restore();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    velkozEndIndicatorTex = tex;
+    return tex;
+}
+function createPlasmaOrbMaterial(isSplit, isAlly) {
+    const coreHex = isSplit ? 0x14042e : 0xffffff;
+    const midHex = isAlly ? 0xf23dff : 0xff2955;
+    const rimHex = isAlly ? 0x8b24ff : 0xff1a3c;
+    return new THREE.ShaderMaterial({
+        uniforms: {
+            uTime: { value: 0 },
+            uIsSplit: { value: isSplit ? 1.0 : 0.0 },
+            uColorCore: { value: new THREE.Color(coreHex) },
+            uColorMid: { value: new THREE.Color(midHex) },
+            uColorRim: { value: new THREE.Color(rimHex) },
+            uOpacity: { value: 1.0 }
+        },
+        vertexShader: `
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalV = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+        fragmentShader: `
+      uniform float uTime;
+      uniform float uIsSplit;
+      uniform vec3 uColorCore;
+      uniform vec3 uColorMid;
+      uniform vec3 uColorRim;
+      uniform float uOpacity;
+      varying vec3 vNormalV;
+      varying vec3 vViewDir;
+      varying vec2 vUv;
+      void main() {
+        float ndotv = clamp(abs(dot(normalize(vNormalV), normalize(vViewDir))), 0.0, 1.0);
+        float pulse = 0.92 + 0.08 * sin(uTime * 22.0 + vUv.y * 6.2831);
+        vec3 col;
+        float alpha;
+        if (uIsSplit > 0.5) {
+          // Dark obsidian-indigo Void core with blazing neon-magenta rim + white-hot inner ring
+          float rim = pow(1.0 - ndotv, 1.65);
+          col = mix(uColorCore, uColorMid, smoothstep(0.18, 0.72, rim));
+          col = mix(col, vec3(1.0, 0.88, 1.0), smoothstep(0.68, 0.95, rim) * pulse);
+          alpha = (0.88 + 0.12 * rim) * uOpacity;
+        } else {
+          // Blinding white-pink plasma core fading out to neon magenta and electric violet
+          col = mix(uColorRim, uColorMid, smoothstep(0.08, 0.52, ndotv));
+          col = mix(col, uColorCore, smoothstep(0.45, 0.88, ndotv) * pulse);
+          alpha = smoothstep(0.02, 0.35, ndotv) * uOpacity;
+        }
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+        transparent: true,
+        depthWrite: false
+    });
+}
+function createPlasmaTrailMaterial(trailMap, lightningMap, ashMap, isAlly, isSplit) {
+    return new THREE.ShaderMaterial({
+        uniforms: {
+            uTime: { value: 0 },
+            uTrailMap: { value: trailMap || null },
+            uHasTrail: { value: trailMap ? 1.0 : 0.0 },
+            uLightningMap: { value: lightningMap || null },
+            uHasLightning: { value: lightningMap ? 1.0 : 0.0 },
+            uAshMap: { value: ashMap || null },
+            uHasAsh: { value: ashMap ? 1.0 : 0.0 },
+            uColorHead: { value: new THREE.Color(isSplit ? 0xff99ff : 0xffdcff) },
+            uColorMid: { value: new THREE.Color(isAlly ? 0xe82bff : 0xff2858) },
+            uColorTail: { value: new THREE.Color(isAlly ? 0x5c18ff : 0xa3143c) },
+            uOpacity: { value: isSplit ? 0.92 : 0.96 }
+        },
+        vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+        fragmentShader: `
+      uniform float uTime;
+      uniform sampler2D uTrailMap;
+      uniform float uHasTrail;
+      uniform sampler2D uLightningMap;
+      uniform float uHasLightning;
+      uniform sampler2D uAshMap;
+      uniform float uHasAsh;
+      uniform vec3 uColorHead;
+      uniform vec3 uColorMid;
+      uniform vec3 uColorTail;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        // vUv.x: 0 = tail tip, 1 = orb head. vUv.y: 0..1 across ribbon width
+        float edge = sin(vUv.y * 3.14159265);
+        float widthMask = pow(max(0.0, edge), 1.3);
+        float lenMask = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.91, vUv.x);
+
+        float scrollU = vUv.x * 1.4 + uTime * 3.4;
+        float texNoise = uHasTrail > 0.5
+          ? (0.55 + 0.65 * texture2D(uTrailMap, vec2(scrollU, vUv.y)).r)
+          : 1.0;
+        float bolts = uHasLightning > 0.5
+          ? texture2D(uLightningMap, vec2(vUv.y, vUv.x * 1.6 + uTime * 4.5)).r
+          : 0.0;
+
+        float ashCut = 1.0;
+        if (uHasAsh > 0.5) {
+          float ash = texture2D(uAshMap, vec2(vUv.x * 2.2 + uTime * 2.4, vUv.y * 1.3)).r;
+          float midZone = smoothstep(0.2, 0.45, vUv.x) * (1.0 - smoothstep(0.75, 0.95, vUv.x));
+          ashCut = 1.0 - midZone * smoothstep(0.45, 0.85, ash) * 0.55;
+        }
+
+        vec3 col = mix(uColorTail, uColorMid, smoothstep(0.08, 0.62, vUv.x));
+        col = mix(col, uColorHead, smoothstep(0.6, 0.95, vUv.x));
+        col += vec3(0.45, 0.22, 0.55) * pow(max(0.0, edge), 4.0) * smoothstep(0.35, 0.95, vUv.x);
+        col += vec3(0.75, 0.55, 1.0) * bolts * 0.42;
+
+        float alpha = widthMask * lenMask * texNoise * ashCut * uOpacity;
+        if (alpha <= 0.005) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        forceSinglePass: true
+    });
+}
 export function syncProjectiles(dt) {
     seenProjIds.clear();
     for (const proj of state.serverProjectiles) {
@@ -277,160 +499,93 @@ export function syncProjectiles(dt) {
                 const pv = qCfg.projectileVisual;
                 const isSplit = proj.kind === 'split';
                 const tintHex = isAlly ? pv.primaryColorHex : pv.enemyColorHex;
-                const headSize = isSplit ? 38 : 48;
-                const glowSize = isSplit ? 84 : 112;
-                const trailLen = isSplit ? 270 : 210;
-                const trailWidth = isSplit ? 46 : 64;
-                const coreGroup = new THREE.Group();
-                // 1. White-hot plasma core (crossed planes for full 3D camera visibility)
-                const coreTex = champTextureCache.get(pv.coreCenterTextureUrl);
-                const coreMat = createVfxBasicMat({
-                    map: coreTex || undefined,
-                    color: pv.coreColorHex,
-                    opacity: 1.0,
-                    blending: THREE.AdditiveBlending
-                });
-                materials.push(coreMat);
-                for (const rx of [0, Math.PI / 2]) {
-                    const cm = new THREE.Mesh(sharedPlasmaPlaneGeo, coreMat);
-                    cm.scale.set(headSize, headSize, 1);
-                    cm.rotation.x = rx;
-                    coreGroup.add(cm);
-                }
-                // 2. Outer magenta/violet plasma bloom
+                const orbRadius = isSplit ? 21 : 27;
+                const glowScale = isSplit ? 78 : 112;
+                const trailWidth = isSplit ? 42 : 66;
+                const sx = proj.startX ?? proj.x;
+                const sz = proj.startZ ?? proj.z;
+                // 1. 3D Volumetric GLSL Plasma Orb
+                const orbMat = createPlasmaOrbMaterial(isSplit, isAlly);
+                materials.push(orbMat);
+                const orbMesh = new THREE.Mesh(sharedPlasmaSphereGeo, orbMat);
+                orbMesh.scale.setScalar(orbRadius);
+                meshGroup.add(orbMesh);
+                // 2. Camera-facing additive outer plasma bloom sprite
                 const glowTex = champTextureCache.get(pv.coreGlowTextureUrl);
-                const glowMat = createVfxBasicMat({
+                const spriteMat = new THREE.SpriteMaterial({
                     map: glowTex || undefined,
                     color: tintHex,
-                    opacity: 0.92,
-                    blending: THREE.AdditiveBlending
+                    transparent: true,
+                    opacity: isSplit ? 0.78 : 0.9,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
                 });
-                materials.push(glowMat);
-                const glowTop = new THREE.Mesh(sharedPlasmaPlaneGeo, glowMat);
-                glowTop.scale.set(glowSize, glowSize, 1);
-                glowTop.rotation.x = -Math.PI / 2;
-                coreGroup.add(glowTop);
-                const glowFront = new THREE.Mesh(sharedPlasmaPlaneGeo, glowMat);
-                glowFront.scale.set(glowSize * 0.85, glowSize * 0.85, 1);
-                coreGroup.add(glowFront);
-                // 3. Soft void outer aura
-                const voidGlowTex = champTextureCache.get(pv.voidGlowTextureUrl);
-                if (voidGlowTex) {
-                    const vgMat = createVfxBasicMat({
-                        map: voidGlowTex,
-                        color: isAlly ? 0x9933ff : 0xff2255,
-                        opacity: isSplit ? 0.55 : 0.72,
-                        blending: THREE.AdditiveBlending
-                    });
-                    materials.push(vgMat);
-                    const vgMesh = new THREE.Mesh(sharedPlasmaPlaneGeo, vgMat);
-                    vgMesh.scale.set(glowSize * 1.25, glowSize * 1.25, 1);
-                    vgMesh.rotation.x = -Math.PI / 2;
-                    coreGroup.add(vgMesh);
-                }
-                // 4. Counter-rotating energy rings & swirling void tendrils
-                const coreRingTex = champTextureCache.get(pv.coreRingTextureUrl);
-                const ringMat = createVfxBasicMat({
-                    map: coreRingTex || undefined,
-                    color: isAlly ? 0xe680ff : 0xff5577,
-                    opacity: 0.85,
-                    blending: THREE.AdditiveBlending
-                });
-                materials.push(ringMat);
-                const ringA = new THREE.Mesh(sharedPlasmaPlaneGeo, ringMat);
-                ringA.scale.set(isSplit ? 52 : 68, isSplit ? 52 : 68, 1);
-                ringA.rotation.x = Math.PI * 0.32;
-                coreGroup.add(ringA);
-                const ringB = new THREE.Mesh(sharedPlasmaPlaneGeo, ringMat);
-                ringB.scale.set(isSplit ? 46 : 62, isSplit ? 46 : 62, 1);
-                ringB.rotation.x = -Math.PI * 0.32;
-                ringB.rotation.y = Math.PI * 0.25;
-                coreGroup.add(ringB);
-                let tendrilMesh;
-                if (!isSplit) {
-                    const tendrilTex = champTextureCache.get(pv.tentaclesTextureUrl);
-                    if (tendrilTex) {
-                        const tMat = createVfxBasicMat({
-                            map: tendrilTex,
-                            color: isAlly ? 0xc84dff : 0xff3b6b,
-                            opacity: 0.75,
-                            blending: THREE.AdditiveBlending
-                        });
-                        materials.push(tMat);
-                        const tm = new THREE.Mesh(sharedPlasmaPlaneGeo, tMat);
-                        tm.scale.set(88, 88, 1);
-                        tm.rotation.x = -Math.PI / 2;
-                        coreGroup.add(tm);
-                        tendrilMesh = tm;
-                    }
-                }
-                meshGroup.add(coreGroup);
-                // 5. Trailing plasma ribbon + crackling lightning wake along -Z
-                const trailGroup = new THREE.Group();
+                materials.push(spriteMat);
+                const glowSprite = new THREE.Sprite(spriteMat);
+                glowSprite.scale.set(glowScale, glowScale, 1);
+                meshGroup.add(glowSprite);
+                // 3. Tapered GLSL Plasma Comet-Beam stretching strictly along -Z behind the orb
                 const trailTex = champTextureCache.get(pv.trailTextureUrl);
-                const trailMat = createVfxBasicMat({
-                    map: trailTex || undefined,
-                    color: tintHex,
-                    opacity: isSplit ? 0.92 : 0.85,
-                    blending: THREE.AdditiveBlending
-                });
-                materials.push(trailMat);
                 const lightTex = champTextureCache.get(pv.lightningTextureUrl);
-                const lightMat = createVfxBasicMat({
-                    map: lightTex || undefined,
-                    color: 0xf6c2ff,
-                    opacity: 0.78,
+                const ashTex = champTextureCache.get(pv.ashTextureUrl);
+                const trailMat = createPlasmaTrailMaterial(trailTex, lightTex, ashTex, isAlly, isSplit);
+                materials.push(trailMat);
+                const tailMesh = new THREE.Mesh(sharedTaperedBeamGeo, trailMat);
+                tailMesh.scale.set(trailWidth, trailWidth, 32);
+                meshGroup.add(tailMesh);
+                // 4. Secondary dark Void ash wake inside primary comet stream
+                let ashMesh;
+                if (!isSplit && ashTex) {
+                    const ashMat = createVfxBasicMat({
+                        map: ashTex,
+                        color: 0x160524,
+                        opacity: 0.65
+                    });
+                    materials.push(ashMat);
+                    ashMesh = new THREE.Mesh(sharedTaperedBeamGeo, ashMat);
+                    ashMesh.scale.set(trailWidth * 0.62, trailWidth * 0.62, 28);
+                    meshGroup.add(ashMesh);
+                }
+                // 5. Soft subtle ground light projection (replaces flat floor donut)
+                const floorGlowMat = createVfxBasicMat({
+                    map: glowTex || undefined,
+                    color: tintHex,
+                    opacity: isSplit ? 0.24 : 0.34,
                     blending: THREE.AdditiveBlending
                 });
-                materials.push(lightMat);
-                for (const rz of [0, Math.PI / 2]) {
-                    const tMesh = new THREE.Mesh(sharedPlasmaRibbonGeo, trailMat);
-                    tMesh.scale.set(trailLen, 1, trailWidth);
-                    tMesh.position.z = -trailLen * 0.5;
-                    tMesh.rotation.z = rz;
-                    trailGroup.add(tMesh);
-                    const lMesh = new THREE.Mesh(sharedPlasmaRibbonGeo, lightMat);
-                    lMesh.scale.set(trailLen * 0.9, 1, trailWidth * 0.62);
-                    lMesh.position.z = -trailLen * 0.46;
-                    lMesh.rotation.z = rz;
-                    trailGroup.add(lMesh);
-                }
-                meshGroup.add(trailGroup);
-                // 6. Ground clarity hitbox ring (plus subtle perpendicular split cues on primary)
-                const ringMatGround = createVfxBasicMat({
-                    color: isAlly ? 0xc44dff : 0xff3048,
-                    opacity: 0.6
-                });
-                materials.push(ringMatGround);
-                const groundRing = new THREE.Mesh(sharedUnitRingGeo, ringMatGround);
-                groundRing.scale.setScalar(proj.radius);
-                groundRing.position.y = -82;
-                meshGroup.add(groundRing);
+                materials.push(floorGlowMat);
+                const floorGlow = new THREE.Mesh(sharedPlasmaPlaneGeo, floorGlowMat);
+                floorGlow.rotation.x = -Math.PI / 2;
+                floorGlow.scale.setScalar(isSplit ? 88 : 122);
+                floorGlow.position.y = -82;
+                meshGroup.add(floorGlow);
+                // 6. Official Vel'Koz Q EndIndicator chevron at primary max-range endpoint
+                let endIndicator;
                 if (!isSplit) {
-                    const teleTex = champTextureCache.get(pv.telegraphTextureUrl);
-                    if (teleTex) {
-                        const teleMat = createVfxBasicMat({
-                            map: teleTex,
-                            color: tintHex,
-                            opacity: 0.52,
-                            blending: THREE.AdditiveBlending
-                        });
-                        materials.push(teleMat);
-                        const wingTele = new THREE.Mesh(sharedPlasmaPlaneGeo, teleMat);
-                        wingTele.rotation.x = -Math.PI / 2;
-                        wingTele.scale.set(proj.radius * 3.2, proj.radius * 0.85, 1);
-                        wingTele.position.y = -81.5;
-                        meshGroup.add(wingTele);
-                    }
+                    const endMat = createVfxBasicMat({
+                        map: getVelkozEndIndicatorTex(),
+                        color: isAlly ? 0xffffff : 0xff6688,
+                        opacity: 0.88
+                    });
+                    materials.push(endMat);
+                    endIndicator = new THREE.Mesh(sharedPlasmaPlaneGeo, endMat);
+                    endIndicator.rotation.x = -Math.PI / 2;
+                    endIndicator.rotation.z = Math.atan2(proj.dirX, proj.dirZ);
+                    const endDist = Math.min(qCfg.range, 880);
+                    const ex = sx + proj.dirX * endDist;
+                    const ez = sz + proj.dirZ * endDist;
+                    endIndicator.position.set(ex, 6, ez);
+                    endIndicator.scale.set(112, 112, 1);
+                    scene.add(endIndicator);
                 }
                 meshGroup.position.set(proj.x, 85, proj.z);
                 meshGroup.rotation.y = Math.atan2(proj.dirX, proj.dirZ);
                 scene.add(meshGroup);
-                spinner = coreGroup;
+                spinner = orbMesh;
                 entry = {
                     meshGroup,
                     spinner,
-                    spinAxis: 'z',
+                    spinAxis: 'y',
                     spinSpeed: 8,
                     materials,
                     isPlasma: true,
@@ -438,11 +593,14 @@ export function syncProjectiles(dt) {
                     isAlly,
                     age: 0,
                     emitTimer: 0,
-                    coreGroup,
-                    ringA,
-                    ringB,
-                    tendrilMesh,
-                    trailGroup
+                    startX: sx,
+                    startZ: sz,
+                    maxRange: qCfg.range,
+                    tailMesh,
+                    ashMesh,
+                    orbMat,
+                    trailMat,
+                    endIndicator
                 };
                 activeProjectileMeshes.set(proj.id, entry);
             }
@@ -509,21 +667,31 @@ export function syncProjectiles(dt) {
         }
         if (entry.isPlasma) {
             entry.age = (entry.age ?? 0) + dt;
-            const pulse = 1.0 + Math.sin(entry.age * 24) * 0.1;
-            entry.coreGroup?.scale.setScalar(pulse);
-            if (entry.ringA)
-                entry.ringA.rotation.z += dt * 11;
-            if (entry.ringB)
-                entry.ringB.rotation.z -= dt * 9;
-            if (entry.tendrilMesh)
-                entry.tendrilMesh.rotation.z += dt * 7;
+            if (entry.orbMat)
+                entry.orbMat.uniforms.uTime.value = entry.age;
+            if (entry.trailMat)
+                entry.trailMat.uniforms.uTime.value = entry.age;
+            const travDist = Math.hypot(entry.meshGroup.position.x - (entry.startX ?? entry.meshGroup.position.x), entry.meshGroup.position.z - (entry.startZ ?? entry.meshGroup.position.z));
+            const maxTail = entry.isSplit ? 340 : 410;
+            const tailLen = Math.max(24, Math.min(travDist + 24, maxTail));
+            const tailWidth = entry.isSplit ? 42 : 66;
+            if (entry.tailMesh) {
+                entry.tailMesh.scale.set(tailWidth, tailWidth, tailLen);
+            }
+            if (entry.ashMesh) {
+                entry.ashMesh.scale.set(tailWidth * 0.62, tailWidth * 0.62, tailLen * 0.92);
+            }
+            if (entry.endIndicator) {
+                const s = 110 + Math.sin(entry.age * 10) * 6;
+                entry.endIndicator.scale.set(s, s, 1);
+            }
             entry.emitTimer = (entry.emitTimer ?? 0) - dt;
             if (entry.emitTimer <= 0) {
-                entry.emitTimer = entry.isSplit ? 0.022 : 0.028;
+                entry.emitTimer = entry.isSplit ? 0.024 : 0.028;
                 const px = entry.meshGroup.position.x;
                 const pz = entry.meshGroup.position.z;
-                const spread = entry.isSplit ? 16 : 26;
-                spawnSparkleParticle(px + (Math.random() - 0.5) * spread, 82 + (Math.random() - 0.5) * 20, pz + (Math.random() - 0.5) * spread, -proj.dirX * 120 + (Math.random() - 0.5) * 55, (Math.random() - 0.5) * 35, -proj.dirZ * 120 + (Math.random() - 0.5) * 55, entry.isAlly ? (Math.random() < 0.4 ? 0xfff0ff : 0xd94dff) : 0xff3b6b, entry.isSplit ? 24 : 30, 0.26);
+                const spread = entry.isSplit ? 14 : 24;
+                spawnSparkleParticle(px + (Math.random() - 0.5) * spread, 82 + (Math.random() - 0.5) * 18, pz + (Math.random() - 0.5) * spread, -proj.dirX * 140 + (Math.random() - 0.5) * 55, (Math.random() - 0.5) * 30, -proj.dirZ * 140 + (Math.random() - 0.5) * 55, entry.isAlly ? (Math.random() < 0.35 ? 0xfff0ff : 0xe84dff) : 0xff3b6b, entry.isSplit ? 22 : 28, 0.26);
             }
         }
         else {
@@ -533,13 +701,15 @@ export function syncProjectiles(dt) {
     for (const [id, entry] of activeProjectileMeshes.entries()) {
         if (!seenProjIds.has(id)) {
             scene.remove(entry.meshGroup);
+            if (entry.endIndicator)
+                scene.remove(entry.endIndicator);
             for (const m of entry.materials)
                 m.dispose();
             activeProjectileMeshes.delete(id);
         }
     }
 }
-export function spawnCastAuraVfx(championId, x, z, slot) {
+export function spawnCastAuraVfx(championId, x, z, slot, dirX = 0, dirZ = 1) {
     const champ = getChampionConfig(championId);
     if (champ.q.archetype === 'split_projectile') {
         const pv = champ.q.projectileVisual;
@@ -548,51 +718,76 @@ export function spawnCastAuraVfx(championId, x, z, slot) {
             : _eyeOriginVec.set(x, 95, z);
         const windupGroup = new THREE.Group();
         windupGroup.position.copy(eyePos);
-        const windupTex = champTextureCache.get(pv.windupTextureUrl);
-        const coreTex = champTextureCache.get(pv.coreCenterTextureUrl);
+        windupGroup.rotation.y = Math.atan2(dirX, dirZ);
         const glowTex = champTextureCache.get(pv.coreGlowTextureUrl);
+        const windupTex = champTextureCache.get(pv.windupTextureUrl);
+        const flareMat = new THREE.SpriteMaterial({
+            map: glowTex || undefined,
+            color: 0xff80ff,
+            transparent: true,
+            opacity: 0.95,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        });
+        const flareSprite = new THREE.Sprite(flareMat);
+        flareSprite.scale.set(28, 28, 1);
+        windupGroup.add(flareSprite);
         const windupMat = createVfxBasicMat({
             map: windupTex || undefined,
             color: pv.primaryColorHex,
-            opacity: 0.9,
+            opacity: 0.88,
             blending: THREE.AdditiveBlending
         });
         const windupRing = new THREE.Mesh(sharedPlasmaPlaneGeo, windupMat);
-        windupRing.scale.set(95, 95, 1);
+        windupRing.scale.set(84, 84, 1);
         windupRing.rotation.x = -Math.PI / 2;
         windupGroup.add(windupRing);
-        const flareMat = createVfxBasicMat({
-            map: glowTex || coreTex || undefined,
-            color: 0xfff0ff,
-            opacity: 0.95,
+        // 6 forward-fanned electric magenta-pink muzzle plasma rays bursting from Vel'Koz's eye
+        const rayMat = createVfxBasicMat({
+            map: champTextureCache.get(pv.lightningTextureUrl) || undefined,
+            color: 0xff66ff,
+            opacity: 0.92,
             blending: THREE.AdditiveBlending
         });
-        const flareMesh = new THREE.Mesh(sharedPlasmaPlaneGeo, flareMat);
-        flareMesh.scale.set(35, 35, 1);
-        windupGroup.add(flareMesh);
+        const rays = [];
+        const rayAngles = [-0.55, -0.32, -0.1, 0.12, 0.34, 0.56];
+        for (const ang of rayAngles) {
+            const rMesh = new THREE.Mesh(sharedPlasmaPlaneGeo, rayMat);
+            rMesh.rotation.x = -Math.PI / 2;
+            rMesh.rotation.z = ang;
+            rMesh.position.set(Math.sin(ang) * 44, 0, Math.cos(ang) * 44);
+            rMesh.scale.set(22, 86, 1);
+            windupGroup.add(rMesh);
+            rays.push(rMesh);
+        }
         scene.add(windupGroup);
-        for (let i = 0; i < 6; i++) {
-            const ang = (i / 6) * Math.PI * 2;
-            const dist = 58;
-            spawnSparkleParticle(eyePos.x + Math.cos(ang) * dist, eyePos.y + (Math.random() - 0.5) * 18, eyePos.z + Math.sin(ang) * dist, -Math.cos(ang) * 210, 0, -Math.sin(ang) * 210, 0xf699ff, 24, 0.24);
+        for (let i = 0; i < 8; i++) {
+            const ang = (i / 8) * Math.PI * 2;
+            spawnSparkleParticle(eyePos.x + Math.cos(ang) * 52, eyePos.y + (Math.random() - 0.5) * 16, eyePos.z + Math.sin(ang) * 52, -Math.cos(ang) * 195, 0, -Math.sin(ang) * 195, 0xff80ff, 22, 0.24);
         }
         transientVfx.push({
             mesh: windupGroup,
             age: 0,
-            duration: 0.26,
+            duration: 0.34,
             update(dt) {
                 const t = this.age / this.duration;
-                const shrink = Math.max(0.2, 1.15 - t * 0.9);
-                windupRing.scale.set(95 * shrink, 95 * shrink, 1);
-                windupRing.rotation.z += dt * 8;
-                windupMat.opacity = 0.9 * (1 - t * 0.65);
-                const flareScale = 30 + t * 56;
-                flareMesh.scale.set(flareScale, flareScale, 1);
-                flareMat.opacity = t < 0.7 ? 0.95 : 0.95 * (1 - (t - 0.7) / 0.3);
+                const shrink = Math.max(0.22, 1.1 - t * 0.85);
+                windupRing.scale.set(84 * shrink, 84 * shrink, 1);
+                windupRing.rotation.z += dt * 9;
+                windupMat.opacity = 0.88 * (1 - t);
+                const flareScale = t < 0.65 ? 24 + (t / 0.65) * 72 : 96 * (1 - (t - 0.65) / 0.35);
+                flareSprite.scale.set(Math.max(8, flareScale), Math.max(8, flareScale), 1);
+                flareMat.opacity = t < 0.72 ? 0.95 : 0.95 * (1 - (t - 0.72) / 0.28);
+                const rayStretch = 0.4 + Math.min(1.0, t / 0.55) * 0.95;
+                for (const rm of rays) {
+                    rm.scale.set(22 * (1 - t * 0.45), 95 * rayStretch, 1);
+                }
+                rayMat.opacity = t < 0.35 ? 0.92 : Math.max(0, 0.92 * (1 - (t - 0.35) / 0.65));
             },
             onDispose() {
                 windupMat.dispose();
                 flareMat.dispose();
+                rayMat.dispose();
             }
         });
         return;
@@ -765,86 +960,81 @@ export function spawnPlasmaSplitVfx(championId, x, z, dirX, dirZ) {
     if (champ.q.archetype !== 'split_projectile')
         return;
     const pv = champ.q.projectileVisual;
-    spawnRingBurstVfx(x, z, pv.primaryColorHex, 24, 145, 0.36);
     const splitGroup = new THREE.Group();
     splitGroup.position.set(x, 85, z);
     splitGroup.rotation.y = Math.atan2(dirX, dirZ);
-    const implodeMat = createVfxBasicMat({
-        map: champTextureCache.get(pv.implodeCircleTextureUrl) || undefined,
-        color: 0xfff0ff,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending
-    });
-    const implodeMesh = new THREE.Mesh(sharedPlasmaPlaneGeo, implodeMat);
-    implodeMesh.rotation.x = -Math.PI / 2;
-    implodeMesh.scale.set(90, 90, 1);
-    splitGroup.add(implodeMesh);
-    const expMat = createVfxBasicMat({
+    // 1. 3D Dark-Void Implosion Sphere (obsidian core + neon magenta Fresnel shock rim)
+    const vortexMat = createPlasmaOrbMaterial(true, true);
+    const vortexSphere = new THREE.Mesh(sharedPlasmaSphereGeo, vortexMat);
+    vortexSphere.scale.setScalar(34);
+    splitGroup.add(vortexSphere);
+    // 2. Camera-facing fission starburst flash sprite
+    const expSpriteMat = new THREE.SpriteMaterial({
         map: champTextureCache.get(pv.splitExplosionTextureUrl) || undefined,
-        color: 0xff55ff,
+        color: 0xff80ff,
+        transparent: true,
         opacity: 1.0,
-        blending: THREE.AdditiveBlending
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
     });
-    const expMeshA = new THREE.Mesh(sharedPlasmaPlaneGeo, expMat);
-    expMeshA.rotation.x = -Math.PI / 2;
-    expMeshA.scale.set(70, 70, 1);
-    splitGroup.add(expMeshA);
-    const expMeshB = new THREE.Mesh(sharedPlasmaPlaneGeo, expMat);
-    expMeshB.scale.set(70, 70, 1);
-    splitGroup.add(expMeshB);
-    const sparkMat = createVfxBasicMat({
-        map: champTextureCache.get(pv.splitSparkTextureUrl) || undefined,
-        color: 0xf6c2ff,
+    const expSprite = new THREE.Sprite(expSpriteMat);
+    expSprite.scale.set(90, 90, 1);
+    splitGroup.add(expSprite);
+    // 3. Perpendicular plasma bridge along split axis (local X = +/-90 deg to dir)
+    const bridgeMat = createVfxBasicMat({
+        map: champTextureCache.get(pv.trailTextureUrl) || undefined,
+        color: 0xf04cff,
         opacity: 0.95,
         blending: THREE.AdditiveBlending
     });
-    const sparkBridge = new THREE.Mesh(sharedPlasmaPlaneGeo, sparkMat);
-    sparkBridge.rotation.x = -Math.PI / 2;
-    sparkBridge.scale.set(80, 36, 1);
-    splitGroup.add(sparkBridge);
-    const lightMat = createVfxBasicMat({
-        map: champTextureCache.get(pv.lightningTextureUrl) || undefined,
-        color: 0xe680ff,
-        opacity: 0.9,
+    const bridgeMesh = new THREE.Mesh(sharedPlasmaPlaneGeo, bridgeMat);
+    bridgeMesh.rotation.x = -Math.PI / 2;
+    bridgeMesh.scale.set(70, 44, 1);
+    splitGroup.add(bridgeMesh);
+    // 4. Soft ground Void flash (no flat solid ring!)
+    const floorMat = createVfxBasicMat({
+        map: champTextureCache.get(pv.coreGlowTextureUrl) || undefined,
+        color: 0xb833ff,
+        opacity: 0.55,
         blending: THREE.AdditiveBlending
     });
-    const lightBridge = new THREE.Mesh(sharedPlasmaPlaneGeo, lightMat);
-    lightBridge.rotation.x = -Math.PI / 2;
-    lightBridge.rotation.z = Math.PI / 2;
-    lightBridge.scale.set(42, 120, 1);
-    splitGroup.add(lightBridge);
+    const floorFlash = new THREE.Mesh(sharedPlasmaPlaneGeo, floorMat);
+    floorFlash.rotation.x = -Math.PI / 2;
+    floorFlash.position.y = -82;
+    floorFlash.scale.setScalar(135);
+    splitGroup.add(floorFlash);
     scene.add(splitGroup);
     const perpX = -dirZ;
     const perpZ = dirX;
     for (let i = 0; i < 16; i++) {
         const side = i % 2 === 0 ? 1 : -1;
-        const speed = 150 + Math.random() * 190;
-        spawnSparkleParticle(x, 85 + (Math.random() - 0.5) * 16, z, perpX * side * speed + (Math.random() - 0.5) * 70, (Math.random() - 0.5) * 55, perpZ * side * speed + (Math.random() - 0.5) * 70, i % 3 === 0 ? 0xffffff : 0xd94dff, 30 + Math.random() * 16, 0.32 + Math.random() * 0.14);
+        const speed = 160 + Math.random() * 200;
+        spawnSparkleParticle(x, 85 + (Math.random() - 0.5) * 14, z, perpX * side * speed + (Math.random() - 0.5) * 65, (Math.random() - 0.5) * 45, perpZ * side * speed + (Math.random() - 0.5) * 65, i % 3 === 0 ? 0xffffff : 0xf04cff, 28 + Math.random() * 14, 0.32 + Math.random() * 0.12);
     }
     transientVfx.push({
         mesh: splitGroup,
         age: 0,
-        duration: 0.4,
+        duration: 0.38,
         update() {
             const t = this.age / this.duration;
-            const implodeScale = Math.max(10, 95 * (1 - t * 2.8));
-            implodeMesh.scale.set(implodeScale, implodeScale, 1);
-            implodeMat.opacity = Math.max(0, 1 - t * 3.2);
-            const burstScale = 60 + 135 * (1 - Math.pow(1 - t, 2.4));
-            expMeshA.scale.set(burstScale, burstScale, 1);
-            expMeshB.scale.set(burstScale * 0.85, burstScale * 0.85, 1);
-            expMat.opacity = Math.max(0, 1 - Math.pow(t, 1.4));
-            const bridgeLen = 90 + t * 240;
-            sparkBridge.scale.set(bridgeLen, 36 * (1 - t * 0.6), 1);
-            sparkMat.opacity = Math.max(0, 1 - t * 1.6);
-            lightBridge.scale.set(42 * (1 - t * 0.5), bridgeLen * 0.9, 1);
-            lightMat.opacity = Math.max(0, 0.9 * (1 - t * 1.9));
+            vortexMat.uniforms.uTime.value = this.age;
+            // Contract tightly at first (0..0.22), then expand & fade
+            const s = t < 0.22 ? 38 - (t / 0.22) * 16 : 22 + ((t - 0.22) / 0.78) * 32;
+            vortexSphere.scale.setScalar(s);
+            vortexMat.uniforms.uOpacity.value = t < 0.3 ? 1.0 : Math.max(0, 1 - (t - 0.3) / 0.7);
+            const expScale = 75 + 115 * (1 - Math.pow(1 - t, 2.2));
+            expSprite.scale.set(expScale, expScale, 1);
+            expSpriteMat.opacity = Math.max(0, 1 - Math.pow(t, 1.3));
+            bridgeMesh.scale.set(70 + t * 220, 44 * (1 - t * 0.55), 1);
+            bridgeMat.opacity = Math.max(0, 0.95 * (1 - t * 1.6));
+            floorFlash.scale.setScalar(135 + t * 85);
+            floorMat.opacity = Math.max(0, 0.55 * (1 - t));
         },
         onDispose() {
-            implodeMat.dispose();
-            expMat.dispose();
-            sparkMat.dispose();
-            lightMat.dispose();
+            vortexMat.dispose();
+            expSpriteMat.dispose();
+            bridgeMat.dispose();
+            floorMat.dispose();
         }
     });
 }
@@ -853,27 +1043,43 @@ export function spawnPlasmaHitVfx(championId, x, z) {
     if (champ.q.archetype !== 'split_projectile')
         return;
     const pv = champ.q.projectileVisual;
-    spawnRingBurstVfx(x, z, champ.q.vfx.hitColorHex, 25, 125, 0.34);
     const hitGroup = new THREE.Group();
     hitGroup.position.set(x, 82, z);
-    const tarMat = createVfxBasicMat({
-        map: champTextureCache.get(pv.hitTextureUrl) || undefined,
-        color: 0xff66ff,
-        opacity: 0.98,
+    // 1. Bright white-pink impact burst sprite
+    const tarSpriteMat = new THREE.SpriteMaterial({
+        map: champTextureCache.get(pv.hitTextureUrl) || champTextureCache.get(pv.coreGlowTextureUrl) || undefined,
+        color: 0xff77ff,
+        transparent: true,
+        opacity: 1.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+    });
+    const tarSprite = new THREE.Sprite(tarSpriteMat);
+    tarSprite.scale.set(95, 95, 1);
+    hitGroup.add(tarSprite);
+    // 2. 6 radial neon-magenta plasma shards bursting off the target's body
+    const shardMat = createVfxBasicMat({
+        map: champTextureCache.get(pv.splitSparkTextureUrl) || undefined,
+        color: 0xff4dff,
+        opacity: 0.95,
         blending: THREE.AdditiveBlending
     });
-    const tarTop = new THREE.Mesh(sharedPlasmaPlaneGeo, tarMat);
-    tarTop.rotation.x = -Math.PI / 2;
-    tarTop.scale.set(95, 95, 1);
-    hitGroup.add(tarTop);
-    const tarFront = new THREE.Mesh(sharedPlasmaPlaneGeo, tarMat);
-    tarFront.scale.set(85, 85, 1);
-    hitGroup.add(tarFront);
+    const shards = [];
+    for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + Math.random() * 0.3;
+        const sm = new THREE.Mesh(sharedPlasmaPlaneGeo, shardMat);
+        sm.rotation.x = -Math.PI / 2;
+        sm.rotation.z = ang;
+        sm.userData.ang = ang;
+        sm.scale.set(22, 62, 1);
+        hitGroup.add(sm);
+        shards.push(sm);
+    }
     scene.add(hitGroup);
-    for (let i = 0; i < 14; i++) {
-        const a = (i / 14) * Math.PI * 2 + Math.random() * 0.3;
-        const spd = 80 + Math.random() * 140;
-        spawnSparkleParticle(x, 82 + (Math.random() - 0.5) * 20, z, Math.cos(a) * spd, 30 + Math.random() * 70, Math.sin(a) * spd, i % 2 === 0 ? 0xffffff : 0xe666ff, 28 + Math.random() * 14, 0.34);
+    for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + Math.random() * 0.3;
+        const spd = 95 + Math.random() * 155;
+        spawnSparkleParticle(x, 82 + (Math.random() - 0.5) * 20, z, Math.cos(a) * spd, 30 + Math.random() * 70, Math.sin(a) * spd, i % 2 === 0 ? 0xffffff : 0xf04cff, 26 + Math.random() * 14, 0.34);
     }
     transientVfx.push({
         mesh: hitGroup,
@@ -881,12 +1087,20 @@ export function spawnPlasmaHitVfx(championId, x, z) {
         duration: 0.36,
         update() {
             const t = this.age / this.duration;
-            const s = 0.75 + 0.95 * (1 - Math.pow(1 - t, 2));
-            hitGroup.scale.setScalar(s);
-            tarMat.opacity = Math.max(0, 0.98 * Math.pow(1 - t, 1.3));
+            const s = 90 + 110 * (1 - Math.pow(1 - t, 2));
+            tarSprite.scale.set(s, s, 1);
+            tarSpriteMat.opacity = Math.max(0, Math.pow(1 - t, 1.3));
+            for (const sm of shards) {
+                const ang = sm.userData.ang;
+                const dist = 24 + t * 65;
+                sm.position.set(Math.cos(ang) * dist, 0, Math.sin(ang) * dist);
+                sm.scale.set(22 * (1 - t * 0.5), 62 * (1 - t * 0.35), 1);
+            }
+            shardMat.opacity = Math.max(0, 0.95 * (1 - t));
         },
         onDispose() {
-            tarMat.dispose();
+            tarSpriteMat.dispose();
+            shardMat.dispose();
         }
     });
 }
@@ -895,17 +1109,17 @@ export function spawnPlasmaMissVfx(championId, x, z) {
     if (champ.q.archetype !== 'split_projectile')
         return;
     const pv = champ.q.projectileVisual;
-    spawnRingBurstVfx(x, z, champ.q.vfx.missColorHex, 12, 48, 0.22);
-    const fizzleMat = createVfxBasicMat({
-        map: champTextureCache.get(pv.implodeCircleTextureUrl) || undefined,
+    const fizzleMat = new THREE.SpriteMaterial({
+        map: champTextureCache.get(pv.coreGlowTextureUrl) || undefined,
         color: 0xb84dff,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending
+        transparent: true,
+        opacity: 0.8,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
     });
-    const fizzle = new THREE.Mesh(sharedPlasmaPlaneGeo, fizzleMat);
+    const fizzle = new THREE.Sprite(fizzleMat);
     fizzle.position.set(x, 82, z);
-    fizzle.rotation.x = -Math.PI / 2;
-    fizzle.scale.set(55, 55, 1);
+    fizzle.scale.set(58, 58, 1);
     scene.add(fizzle);
     transientVfx.push({
         mesh: fizzle,
@@ -913,9 +1127,9 @@ export function spawnPlasmaMissVfx(championId, x, z) {
         duration: 0.22,
         update() {
             const t = this.age / this.duration;
-            const s = Math.max(8, 55 * (1 - t));
+            const s = Math.max(8, 58 * (1 - t));
             fizzle.scale.set(s, s, 1);
-            fizzleMat.opacity = 0.85 * (1 - t);
+            fizzleMat.opacity = 0.8 * (1 - t);
         },
         onDispose() {
             fizzleMat.dispose();
@@ -1686,13 +1900,16 @@ export function prewarmAllVfxShaders() {
         map: champTextureCache.get('/assets/vfx/velkoz_q_split_explosion.png') || undefined,
         blending: THREE.AdditiveBlending
     });
-    prewarmedVfxMats.push(basicNormal, basicAdd, basicAddSolid, basicSolidRing, plasmaPlanePrewarm, sparkleShaderMat);
+    const orbPrewarm = createPlasmaOrbMaterial(false, true);
+    const trailPrewarm = createPlasmaTrailMaterial(champTextureCache.get('/assets/vfx/velkoz_q_trail.png'), champTextureCache.get('/assets/vfx/velkoz_q_lightning.png'), champTextureCache.get('/assets/vfx/velkoz_q_ash.png'), true, false);
+    prewarmedVfxMats.push(basicNormal, basicAdd, basicAddSolid, basicSolidRing, plasmaPlanePrewarm, orbPrewarm, trailPrewarm, sparkleShaderMat);
     warmupGroup.add(new THREE.Mesh(sharedZoneDecalGeo, basicNormal));
     warmupGroup.add(new THREE.Mesh(sharedSmokeRayGeo, basicAdd));
     warmupGroup.add(new THREE.Mesh(sharedZoneFillGeo, basicAddSolid));
     warmupGroup.add(new THREE.Mesh(sharedRingBurstGeo, basicSolidRing));
     warmupGroup.add(new THREE.Mesh(sharedPlasmaPlaneGeo, plasmaPlanePrewarm));
-    warmupGroup.add(new THREE.Mesh(sharedPlasmaRibbonGeo, plasmaPlanePrewarm));
+    warmupGroup.add(new THREE.Mesh(sharedPlasmaSphereGeo, orbPrewarm));
+    warmupGroup.add(new THREE.Mesh(sharedTaperedBeamGeo, trailPrewarm));
     for (const champ of CHAMPION_LIST) {
         const projTpl = getCachedProjectileTemplate(champ.id);
         if (projTpl) {
@@ -1773,17 +1990,63 @@ const circleTargetRimMat = createVfxBasicMat({
 const circleTargetRim = new THREE.Mesh(sharedZoneOuterRingGeo, circleTargetRimMat);
 circleTargetRim.position.y = 4.5;
 circleTargetGroup.add(circleTargetRim);
+let cyanArrowIndicatorTex = null;
+function getCyanArrowIndicatorTex() {
+    if (cyanArrowIndicatorTex)
+        return cyanArrowIndicatorTex;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 128, 512);
+    // Subtle translucent body fill
+    const grad = ctx.createLinearGradient(0, 512, 0, 0);
+    grad.addColorStop(0, 'rgba(40, 255, 232, 0.08)');
+    grad.addColorStop(0.85, 'rgba(40, 255, 232, 0.24)');
+    grad.addColorStop(1, 'rgba(180, 255, 250, 0.55)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(16, 512);
+    ctx.lineTo(16, 48);
+    ctx.lineTo(64, 0);
+    ctx.lineTo(112, 48);
+    ctx.lineTo(112, 512);
+    ctx.closePath();
+    ctx.fill();
+    // Crisp glowing cyan-teal side rails & forward arrow chevron
+    ctx.strokeStyle = 'rgba(72, 255, 240, 0.92)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(16, 512);
+    ctx.lineTo(16, 48);
+    ctx.lineTo(64, 4);
+    ctx.lineTo(112, 48);
+    ctx.lineTo(112, 512);
+    ctx.stroke();
+    // Center guide line
+    ctx.strokeStyle = 'rgba(180, 255, 250, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(64, 512);
+    ctx.lineTo(64, 18);
+    ctx.stroke();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    cyanArrowIndicatorTex = tex;
+    return tex;
+}
 const tSplitIndicatorGroup = new THREE.Group();
 tSplitIndicatorGroup.visible = false;
 scene.add(tSplitIndicatorGroup);
 const tSplitLineMat = createVfxBasicMat({
-    color: 0xd94dff,
-    opacity: 0.34,
+    map: getCyanArrowIndicatorTex(),
+    color: 0xffffff,
+    opacity: 0.92,
     blending: THREE.AdditiveBlending
 });
 const tSplitCrossMat = createVfxBasicMat({
-    color: 0x0ac8b9,
-    opacity: 0.36,
+    color: 0x28ffe8,
+    opacity: 0.2,
     blending: THREE.AdditiveBlending
 });
 const tSplitMainMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), tSplitLineMat);
@@ -1830,7 +2093,7 @@ export function updateSkillshotIndicator() {
         tSplitMainMesh.scale.set(1, 1, 1);
         tSplitCrossMesh.scale.set(ind.splitRange, ind.splitWidth, 1);
         tSplitCrossMesh.position.set(0, 4.2, -splitDist);
-        tSplitLineMat.color.setHex(ind.colorHex);
+        tSplitLineMat.color.setHex(0xffffff);
         tSplitIndicatorGroup.position.set(myPlayer.x, 0, myPlayer.z);
         tSplitIndicatorGroup.rotation.y = Math.atan2(dx, dz) + Math.PI;
         return;

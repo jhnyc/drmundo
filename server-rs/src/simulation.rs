@@ -627,6 +627,8 @@ pub fn serialize_state_snapshot_utf8(room: &GameRoom, buf: &mut Vec<u8>) -> Opti
                 kind: &pr.kind,
                 x: round1(pr.x),
                 z: round1(pr.z),
+                start_x: round1(pr.start_x),
+                start_z: round1(pr.start_z),
                 dir_x: round3(pr.dir_x),
                 dir_z: round3(pr.dir_z),
                 speed: pr.speed,
